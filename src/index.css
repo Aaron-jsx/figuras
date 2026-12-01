@@ -1,0 +1,187 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Archivo', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --bg-stage: #f1f4f8;
+    --bg-surface: rgba(255, 255, 255, 0.92);
+    --bg-surface-solid: #ffffff;
+    --bg-muted: #e6ebf2;
+    --ink-primary: #0b0f19;
+    --ink-secondary: #475569;
+    --ink-muted: #64748b;
+    --accent-cobalt: #1e40af;
+    --accent-cobalt-hover: #1d4ed8;
+    --accent-manual: #0f766e;
+    --accent-compare: #047857;
+    --hairline: rgba(15, 23, 42, 0.1);
+
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+    overflow-x: clip;
+  }
+
+  body {
+    overscroll-behavior: none;
+    overflow-x: clip;
+    background-color: var(--bg-stage);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    min-height: 100dvh;
+  }
+
+  button,
+  a,
+  [role='button'] {
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-surface {
+  background: var(--bg-surface);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--hairline);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .studio-surface {
+    background: var(--bg-surface-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+.tactile-btn {
+  transition:
+    transform 120ms var(--ease-out),
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    color 150ms var(--ease-out);
+}
+
+.tactile-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tactile-hover:hover:not(:disabled) {
+    background-color: var(--bg-muted);
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.studio-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.studio-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+}
+
+.studio-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 999px;
+  background: var(--accent-cobalt);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28);
+}
+
+.studio-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+}
+
+.studio-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--accent-cobalt);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactile-btn {
+    transition: opacity 150ms ease, background-color 150ms ease;
+  }
+  .tactile-btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* Mobile landscape ergonomic adaptation: keep center canvas unobstructed */
+@media (max-height: 520px) and (orientation: landscape) {
+  .studio-header {
+    padding-top: max(6px, env(safe-area-inset-top));
+  }
+  .studio-hud {
+    top: calc(56px + env(safe-area-inset-top)) !important;
+    width: min(260px, 34vw) !important;
+  }
+  .studio-hud-secondary {
+    display: none;
+  }
+  .studio-footer {
+    left: auto !important;
+    right: max(10px, env(safe-area-inset-right));
+    width: min(390px, 52vw);
+    justify-content: flex-end;
+    padding-left: 0;
+    padding-right: 0;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .studio-footer-panel {
+    padding: 8px 10px;
+  }
+  .studio-teacher-wrap {
+    top: calc(56px + env(safe-area-inset-top)) !important;
+    max-width: min(260px, 34vw);
+  }
+}

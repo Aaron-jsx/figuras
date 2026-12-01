@@ -1,0 +1,6 @@
+{
+  "name": "Catenaria Tetraédrica · Escultura Cinética Tensada",
+  "description": "Instalación modular cinética construida exclusivamente con tetraedros regulares tensados mediante paraboloides hiperbólicos de hilos, membranas traslúcidas con óculos, contrapesos y planos de fabricación.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -14,15 +14,21 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { SolidWorkshopViewport } from './components/SolidWorkshopViewport';
+import {
+  DEFAULT_CAMERA_FOV,
+  MAX_CAMERA_FOV,
+  MIN_CAMERA_FOV,
+  SolidWorkshopViewport,
+} from './components/SolidWorkshopViewport';
 import { StudioSettingsSheet } from './components/StudioSettingsSheet';
 import { TeacherCompareSheet } from './components/TeacherCompareSheet';
 import {
   PLATONIC_SOLIDS,
   PLATONIC_SOLID_ORDER,
   PlatonicSolidId,
-  THREAD_TIER_LEGEND,
   computeSolidAnimationState,
   getActiveAssemblyCaption,
   getStepEndProgress,
@@ -47,7 +53,8 @@ export default function App() {
   const [resetCameraSeq, setResetCameraSeq] = useState<number>(0);
   const [userMovedCamera, setUserMovedCamera] = useState<boolean>(false);
   const [showTeacherCompare, setShowTeacherCompare] = useState<boolean>(false);
-  const [teacherSyncActive, setTeacherSyncActive] = useState<boolean>(true);
+  // Sync is opt-in: the 3D keeps playing while the teacher clip is on screen.
+  const [teacherSyncActive, setTeacherSyncActive] = useState<boolean>(false);
   const [teacherSyncProgress, setTeacherSyncProgress] = useState<number | null>(
     null,
   );
@@ -55,6 +62,9 @@ export default function App() {
   const [hudCollapsed, setHudCollapsed] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [zenFullscreen, setZenFullscreen] = useState<boolean>(false);
+  // Zoom = vertical field of view. Widening it moves the camera away without
+  // touching the assembly animation (which runs on its own timeline).
+  const [cameraFov, setCameraFov] = useState<number>(DEFAULT_CAMERA_FOV);
 
   const solidId = workshop.activeSolidId;
   const solid = PLATONIC_SOLIDS[solidId];
@@ -100,6 +110,18 @@ export default function App() {
     () => getActiveAssemblyCaption(solid, stickLengthCm, animState),
     [solid, stickLengthCm, animState],
   );
+
+  // The teacher's reference appears on its own the moment a solid is finished.
+  const autoCompareRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (solidProgress < 0.999) {
+      autoCompareRef.current = null;
+      return;
+    }
+    if (autoCompareRef.current === solidId) return;
+    autoCompareRef.current = solidId;
+    setShowTeacherCompare(true);
+  }, [solidId, solidProgress]);
 
   const updateActiveSolidProgress = useCallback(
     (nextProgress: number) => {
@@ -203,8 +225,26 @@ export default function App() {
 
   const handleResetCamera = () => {
     setUserMovedCamera(false);
+    setCameraFov(DEFAULT_CAMERA_FOV);
     setWorkshop((prev) => ({ ...prev, guidedCamera: true }));
     setResetCameraSeq((n) => n + 1);
+  };
+
+  const handleZoomIn = useCallback(() => {
+    setCameraFov((fov) => Math.max(MIN_CAMERA_FOV, Math.round(fov - 6)));
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    setCameraFov((fov) => Math.min(MAX_CAMERA_FOV, Math.round(fov + 6)));
+  }, []);
+
+  const handleToggleTeacherSync = () => {
+    setTeacherSyncActive((prev) => {
+      const next = !prev;
+      // Leaving the synced pose restores the workshop framing.
+      if (!next) setResetCameraSeq((n) => n + 1);
+      return next;
+    });
   };
 
   const handleCycleQuickSpeed = () => {
@@ -257,11 +297,6 @@ export default function App() {
 
   const progressPct = Math.round(solidProgress * 100);
   const inFullscreenMode = isFullscreen || zenFullscreen;
-  const visibleLegend = THREAD_TIER_LEGEND.filter((tier) =>
-    tier.id !== 'infinite' && tier.id !== 'dualFace'
-      ? true
-      : solid.hasInfiniteDual,
-  );
 
   return (
     <MotionConfig reducedMotion="user">
@@ -293,6 +328,7 @@ export default function App() {
             cameraPreset="3_4"
             cameraPresetSeq={0}
             resetCameraSeq={resetCameraSeq}
+            fov={cameraFov}
             onProgressTick={updateActiveSolidProgress}
             onManualStepComplete={handleManualStepComplete}
             onUserCameraControl={setUserMovedCamera}
@@ -387,7 +423,7 @@ export default function App() {
               <TeacherCompareSheet
                 solid={solid}
                 syncActive={teacherSyncActive}
-                onToggleSync={() => setTeacherSyncActive((v) => !v)}
+                onToggleSync={handleToggleTeacherSync}
                 onSyncProgressChange={setTeacherSyncProgress}
                 onClose={() => setShowTeacherCompare(false)}
               />
@@ -476,26 +512,6 @@ export default function App() {
                   <p className="studio-hud-secondary text-xs leading-relaxed text-slate-600">
                     {liveCaption.stepInstruction}
                   </p>
-
-                  {/* Compact thread color key so zero guessing is needed */}
-                  <div className="studio-hud-secondary flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-900/8 pt-1.5">
-                    {visibleLegend.map((tier) => (
-                      <span
-                        key={tier.id}
-                        className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600"
-                      >
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10"
-                          style={{
-                            backgroundColor: `#${tier.hex
-                              .toString(16)
-                              .padStart(6, '0')}`,
-                          }}
-                        />
-                        <span>{tier.shortLabel}</span>
-                      </span>
-                    ))}
-                  </div>
 
                   {awaitingManualNext && completedStepNum !== null && (
                     <motion.div
@@ -663,6 +679,28 @@ export default function App() {
                 </button>
 
                 <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-0.5 rounded-xl border border-slate-900/10 bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={handleZoomIn}
+                      aria-label="Acercar la vista"
+                      className="tactile-btn tactile-hover grid h-10 w-10 place-items-center rounded-lg text-slate-600"
+                    >
+                      <ZoomIn className="h-4 w-4" strokeWidth={1.85} />
+                    </button>
+                    <span className="font-mono-tabular w-9 text-center text-[11px] font-semibold text-[#0B0F19]">
+                      {cameraFov}°
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleZoomOut}
+                      aria-label="Alejar la vista"
+                      className="tactile-btn tactile-hover grid h-10 w-10 place-items-center rounded-lg text-slate-600"
+                    >
+                      <ZoomOut className="h-4 w-4" strokeWidth={1.85} />
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleCycleQuickSpeed}

@@ -108,7 +108,7 @@ test('inscribed dual solids and authentic 3rd-moment infinite duals satisfy dual
   assert.ok(Math.abs(PLATONIC_SOLIDS.octaedro.infiniteEdgeRatio - 1 / 3) < 1e-5);
 });
 
-test('full vertex-to-midpoint & diagonal face chords pass strictly through face centroids and satisfy ΣF = 0', () => {
+test('face chords converge strictly on the face centroids and satisfy ΣF = 0', () => {
   for (const id of PLATONIC_SOLID_ORDER) {
     const solid = PLATONIC_SOLIDS[id];
     const threadsByDual = new Map<number, typeof solid.faceTensionThreads>();
@@ -239,8 +239,12 @@ test('video overlay metadata includes thread sub-phase narration, path badge, an
     const midFace = getVideoOverlayMetadata(solid, 12, midFaceP);
     assert.ok(midFace.stepLabel.includes('Hilo'));
     assert.ok(midFace.activePathBadge?.includes('Sale:'));
-    assert.ok(midFace.activePathBadge?.includes('Pasa:'));
+    assert.ok(midFace.activePathBadge?.includes('Llega:'));
     assert.ok(midFace.activeSubPhase);
+    // Teacher's model: every face web thread ends at the centre of its face
+    if (id === 'dodecaedro' || id === 'icosaedro') {
+      assert.ok(solid.faceTensionThreads[0].toLabel.startsWith('C'));
+    }
 
     const midDualP = (tl.dualSlots[0].startU + tl.dualSlots[0].endU) * 0.5;
     const midDual = getVideoOverlayMetadata(solid, 12, midDualP);

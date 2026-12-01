@@ -480,6 +480,7 @@ function buildFaceWebChords(
   centroids: Vec3[],
   vertexPrefix: string,
   midpointPrefix: string,
+  centerPrefix: string,
   diagonalsOnlyOnSquares: boolean,
 ): FaceTensionThreadSpec[] {
   const edgeKeyToId = new Map<string, number>();
@@ -540,19 +541,16 @@ function buildFaceWebChords(
     };
 
     if (face.length === 3) {
+      // Teacher's physical model: one thread per vertex, tied to the face centre
       for (let k = 0; k < 3; k++) {
         const vA = face[k];
-        const opp1 = face[(k + 1) % 3];
-        const opp2 = face[(k + 2) % 3];
         pushChord(
           vertices[vA],
-          midPointOf(opp1, opp2),
+          cPos,
           `${vertexPrefix}${vA + 1}`,
-          midLabelOf(opp1, opp2),
+          `${centerPrefix}${sortedIdx + 1}`,
           vA,
           undefined,
-          undefined,
-          edgeIdOf(opp1, opp2),
         );
       }
     } else if (face.length === 4) {
@@ -595,19 +593,16 @@ function buildFaceWebChords(
         );
       }
     } else if (face.length === 5) {
+      // Teacher's physical model: one thread per vertex, tied to the face centre
       for (let k = 0; k < 5; k++) {
         const vA = face[k];
-        const opp1 = face[(k + 2) % 5];
-        const opp2 = face[(k + 3) % 5];
         pushChord(
           vertices[vA],
-          midPointOf(opp1, opp2),
+          cPos,
           `${vertexPrefix}${vA + 1}`,
-          midLabelOf(opp1, opp2),
+          `${centerPrefix}${sortedIdx + 1}`,
           vA,
           undefined,
-          undefined,
-          edgeIdOf(opp1, opp2),
         );
       }
     }
@@ -652,6 +647,7 @@ function buildDualGeometry(
     dualVertices,
     'V',
     'M',
+    'C',
     true,
   );
 
@@ -670,6 +666,7 @@ function buildDualGeometry(
       infiniteVertices,
       'C',
       'CM',
+      'D',
       true,
     );
   }
@@ -771,12 +768,12 @@ function buildTetrahedronData() {
     {
       index: 2,
       phase: 'face_threads',
-      title: 'Medianas rojas en caras (vértice → punto medio)',
+      title: 'Hilos rojos al centro de cada cara (12)',
       shortLabel: 'Red caras (12)',
       instruction:
-        'En cada cara triangular traza 3 hilos rojos desde cada esquina hasta la mitad exacta del palito opuesto: su cruce ubica cada centroide.',
+        'En cada cara triangular tensa 3 hilos rojos desde cada esquina hasta el centro exacto de la cara: ahí queda fijado cada centroide.',
       craftTip:
-        'Amarra el hilo en la mitad de cada palito y ténsalo recto hasta la esquina contraria.',
+        'Amarra el hilo en el centro de la cara y ténsalo recto hasta la esquina contraria.',
       edgeIndices: [],
       vertexIndices: [],
     },
@@ -909,10 +906,10 @@ function buildCubeData() {
     {
       index: 5,
       phase: 'dual_face_threads',
-      title: 'Medianas en caras del octaedro (24 hilos)',
+      title: 'Hilos al centro en las caras del octaedro (24 hilos)',
       shortLabel: 'Red oct. (24)',
       instruction:
-        'En cada triángulo del octaedro interior traza sus 3 medianas (vértice C → punto medio opuesto) para hallar los 8 centros D1–D8.',
+        'En cada triángulo del octaedro interior tensa sus 3 hilos (vértice C → centro de la cara) para hallar los 8 centros D1–D8.',
       craftTip:
         'Así localizas geométricamente los vértices del cubo más pequeño del 3er momento.',
       edgeIndices: [],
@@ -1023,10 +1020,10 @@ function buildOctahedronData() {
     {
       index: 3,
       phase: 'face_threads',
-      title: 'Medianas en las 8 caras (24 hilos)',
+      title: 'Hilos al centro en las 8 caras (24 hilos)',
       shortLabel: 'Caras (24)',
       instruction:
-        'Tensa 3 medianas en cada cara triangular (vértice → mitad del palito opuesto) para ubicar los 8 centroides C1–C8.',
+        'Tensa 3 hilos en cada cara triangular (vértice → centro de la cara) para ubicar los 8 centroides C1–C8.',
       craftTip: 'Anuda en la mitad de cada palito antes de cruzar por el centro.',
       edgeIndices: [],
       vertexIndices: [],
@@ -1239,12 +1236,12 @@ function buildDodecahedronData() {
     {
       index: 4,
       phase: 'face_threads',
-      title: 'Medianas en los 12 pentágonos (60 hilos)',
+      title: 'Hilos al centro en los 12 pentágonos (60 hilos)',
       shortLabel: 'Caras (60)',
       instruction:
-        'Traza 5 hilos por cada pentágono desde cada vértice a la mitad de su arista opuesta hasta fijar los 12 centros.',
+        'Traza 5 hilos por cada pentágono, uno desde cada vértice hasta el centro de la cara, hasta fijar los 12 centros.',
       craftTip:
-        'Cada estrella pentagonal ubica con precisión un vértice del icosaedro interior.',
+        'Cada centro reúne 5 hilos: ahí queda el vértice del icosaedro interior.',
       edgeIndices: [],
       vertexIndices: [],
     },
@@ -1360,12 +1357,12 @@ function buildIcosahedronData() {
     {
       index: 3,
       phase: 'face_threads',
-      title: 'Medianas en 20 triángulos (60 hilos)',
+      title: 'Hilos al centro en 20 triángulos (60 hilos)',
       shortLabel: 'Caras (60)',
       instruction:
-        'En las 20 caras triangulares tensa las 3 medianas (vértice → punto medio opuesto) para fijar los 20 centros C1–C20.',
+        'En las 20 caras triangulares tensa los 3 hilos (vértice → centro de la cara) para fijar los 20 centros C1–C20.',
       craftTip:
-        'Los 20 nudos de centroide forman directamente las esquinas del dodecaedro interior.',
+        'Los 20 centros de cara forman directamente las esquinas del dodecaedro interior.',
       edgeIndices: [],
       vertexIndices: [],
     },
@@ -1625,7 +1622,7 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     dualId: 'tetraedro',
     dualName: 'Tetraedro invertido',
     dualSummary:
-      'Autodual: las 12 medianas rojas ubican los 4 centros de cara y 6 hilos verdes tejen el tetraedro invertido interior.',
+      'Autodual: los 12 hilos rojos al centro de cara ubican los 4 centros y 6 hilos verdes tejen el tetraedro invertido interior.',
     subtitle: '4 caras triangulares · 6 palitos · Dual: Tetraedro verde (6 hilos)',
     faceShape: 'Triángulo equilátero',
     faceCount: 4,
@@ -1638,7 +1635,7 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     difficulty: 'Fácil',
     rigidityNote:
       'Auto-rígido: al estar hecho solo de triángulos, el marco exterior resiste alta tensión sin deformarse.',
-    jointAdvice: '3 palitos por nudo exterior · 3 medianas por cada cara.',
+    jointAdvice: '3 palitos por nudo exterior · 3 hilos al centro por cara.',
     threadPalette: { ...SOLID_THREAD_PALETTE },
     timeline: buildSolidTimelineSchedule({
       id: 'tetraedro',
@@ -1659,7 +1656,7 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     dualId: 'octaedro',
     dualName: 'Octaedro regular',
     dualSummary:
-      'Cubo → Octaedro → Cubo (3er momento): diagonales en las 6 caras, octaedro interior, medianas en sus 8 caras y cubo rojo central.',
+      'Cubo → Octaedro → Cubo (3er momento): diagonales en las 6 caras, octaedro interior, hilos al centro en sus 8 caras y cubo rojo central.',
     subtitle: '6 caras cuadradas · 12 palitos · Octaedro + Cubo 3er momento',
     faceShape: 'Cuadrado',
     faceCount: 6,
@@ -1693,7 +1690,7 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     dualId: 'cubo',
     dualName: 'Cubo (Hexaedro)',
     dualSummary:
-      'Octaedro → Cubo → Octaedro (3er momento): medianas triangulares, cubo interior, diagonales cuadradas y octaedro rojo central.',
+      'Octaedro → Cubo → Octaedro (3er momento): hilos al centro de cada triángulo, cubo interior, diagonales cuadradas y octaedro rojo central.',
     subtitle: '8 caras triangulares · 12 palitos · Cubo + Octaedro 3er momento',
     faceShape: 'Triángulo equilátero',
     faceCount: 8,
@@ -1706,7 +1703,7 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     difficulty: 'Intermedio',
     rigidityNote:
       'Armazón triangular indeformable que sostiene el cubo interior y el segundo octaedro en su centro.',
-    jointAdvice: '4 palitos por nudo exterior · 3 medianas por triángulo.',
+    jointAdvice: '4 palitos por nudo exterior · 3 hilos al centro por triángulo.',
     threadPalette: { ...SOLID_THREAD_PALETTE },
     timeline: buildSolidTimelineSchedule({
       id: 'octaedro',
@@ -1727,7 +1724,7 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     dualId: 'icosaedro',
     dualName: 'Icosaedro regular',
     dualSummary:
-      'Dualidad Dodecaedro ↔ Icosaedro: las 60 medianas pentagonales fijan 12 centros y 30 hilos rojos tejen el icosaedro inscrito.',
+      'Dualidad Dodecaedro ↔ Icosaedro: los 60 hilos al centro de cada pentágono fijan 12 centros y 30 hilos rojos tejen el icosaedro inscrito.',
     subtitle: '12 caras pentagonales · 30 palitos · Dual: Icosaedro rojo (30 hilos)',
     faceShape: 'Pentágono regular',
     faceCount: 12,
@@ -1739,8 +1736,8 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     recommendedStickCm: 9,
     difficulty: 'Avanzado',
     rigidityNote:
-      'Las 5 medianas de cada pentágono triangulan y estabilizan las caras antes de tensar el icosaedro interior.',
-    jointAdvice: '3 palitos a 108° por nudo · 5 medianas por pentágono.',
+      'Los 5 hilos de cada pentágono, atados al centro, estabilizan las caras antes de tensar el icosaedro interior.',
+    jointAdvice: '3 palitos a 108° por nudo · 5 hilos al centro por pentágono.',
     threadPalette: { ...SOLID_THREAD_PALETTE },
     timeline: buildSolidTimelineSchedule({
       id: 'dodecaedro',
@@ -1761,7 +1758,7 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     dualId: 'dodecaedro',
     dualName: 'Dodecaedro regular',
     dualSummary:
-      'Dualidad Icosaedro ↔ Dodecaedro: las 60 medianas triangulares ubican los 20 vértices del dodecaedro interior de 30 hilos.',
+      'Dualidad Icosaedro ↔ Dodecaedro: los 60 hilos al centro de cada triángulo ubican los 20 vértices del dodecaedro interior de 30 hilos.',
     subtitle: '20 caras triangulares · 30 palitos · Dual: Dodecaedro (30 hilos)',
     faceShape: 'Triángulo equilátero',
     faceCount: 20,
@@ -1773,8 +1770,8 @@ export const PLATONIC_SOLIDS: Record<PlatonicSolidId, PlatonicSolidSpec> = {
     recommendedStickCm: 10,
     difficulty: 'Avanzado',
     rigidityNote:
-      'Armazón exterior sumamente rígido que sostiene las 60 medianas y el dodecaedro interno limpio.',
-    jointAdvice: '5 palitos por nudo exterior · 3 medianas por triángulo.',
+      'Armazón exterior sumamente rígido que sostiene los 60 hilos al centro y el dodecaedro interno limpio.',
+    jointAdvice: '5 palitos por nudo exterior · 3 hilos al centro por triángulo.',
     threadPalette: { ...SOLID_THREAD_PALETTE },
     timeline: buildSolidTimelineSchedule({
       id: 'icosaedro',
@@ -2834,17 +2831,20 @@ export function computeSolidAnimationState(
     }
     const cPos = infKnotPos[df.dualVertex];
     const normal = outwardNormalOf(cPos);
+    const endsAtCenter = df.centroidU > 0.98;
     activeThreadPath = {
       phase: 'dual_face_threads',
       subPhase: th.subPhase,
       subPhaseLabel,
       from: th.from,
-      passThrough: cPos,
+      passThrough: endsAtCenter ? undefined : cPos,
       to: targetB,
       tip: th.to,
       outwardNormal: normal,
       fromLabel: df.fromLabel,
-      passThroughLabel: `Centroide D${df.dualVertex + 1}`,
+      passThroughLabel: endsAtCenter
+        ? undefined
+        : `Centroide D${df.dualVertex + 1}`,
       toLabel: df.toLabel,
       lengthCm: Number((df.chordRatio * stickLengthCm).toFixed(1)),
       progress: th.progress,
@@ -2911,17 +2911,20 @@ export function computeSolidAnimationState(
     const targetB = explodeOuterPoint(ft.toUnit);
     const cPos = dualKnotPos[ft.dualVertex];
     const normal = outwardNormalOf(cPos);
+    const endsAtCenter = ft.centroidU > 0.98;
     activeThreadPath = {
       phase: 'face_threads',
       subPhase: th.subPhase,
       subPhaseLabel,
       from: th.from,
-      passThrough: cPos,
+      passThrough: endsAtCenter ? undefined : cPos,
       to: targetB,
       tip: th.to,
       outwardNormal: normal,
       fromLabel: ft.fromLabel,
-      passThroughLabel: `Centroide C${ft.dualVertex + 1}`,
+      passThroughLabel: endsAtCenter
+        ? undefined
+        : `Centroide C${ft.dualVertex + 1}`,
       toLabel: ft.toLabel,
       lengthCm: Number((ft.chordRatio * stickLengthCm).toFixed(1)),
       progress: th.progress,
@@ -3021,8 +3024,8 @@ export function getActiveAssemblyCaption(
   if (anim.isRestoringOpacity) {
     return {
       stepLabel: `Resultado completo · Opacidad 100%`,
-      stepTitle: `Restaurando visibilidad completa del ${solid.name}`,
-      stepInstruction: `Todos los palitos e hilos recuperan su opacidad total para comprobar el equilibrio y la geometría exacta.`,
+      stepTitle: `Listo para comparar con el profesor`,
+      stepInstruction: `Comprueba el equilibrio y la geometría exacta de tu modelo.`,
       countLabel: solid.hasInfiniteDual
         ? `${anim.placedInfiniteThreadCount}/${solid.infiniteEdges.length} hilos ∞`
         : `${anim.placedDualThreadCount}/${solid.dualEdges.length} hilos duales`,
@@ -3080,7 +3083,7 @@ export function getActiveAssemblyCaption(
       return {
         stepLabel: `Paso ${step.index + 1}/${solid.steps.length} · ${solid.name} completo`,
         stepTitle: `${solid.name} → ${solid.dualName} terminado`,
-        stepInstruction: `Modelo terminado igual al profesor: armazón de ${solid.edgeCount} palitos, ${solid.faceTensionThreads.length} hilos en caras y ${solid.dualName.toLowerCase()} interior de ${total} hilos (${dualEdgeCm} cm).`,
+        stepInstruction: `Figura terminada. Compárala con el video del profesor.`,
         countLabel: `${anim.placedDualThreadCount}/${total} hilos duales`,
       };
     }
@@ -3139,7 +3142,7 @@ export function getActiveAssemblyCaption(
       return {
         stepLabel: `Paso ${step.index + 1}/${solid.steps.length} · 3er momento (∞) completo`,
         stepTitle: `${solid.name} → ${solid.dualName} → ${solid.name} (∞)`,
-        stepInstruction: `Modelo de 3 niveles terminado igual al profesor: armazón exterior, ${solid.dualName.toLowerCase()} (${dualEdgeCm} cm) y 3er momento rojo (${infEdgeCm} cm).`,
+        stepInstruction: `Figura terminada. Compárala con el video del profesor.`,
         countLabel: `${anim.placedInfiniteThreadCount}/${total} hilos ∞`,
       };
     }

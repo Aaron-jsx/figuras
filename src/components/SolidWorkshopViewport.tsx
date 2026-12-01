@@ -41,6 +41,12 @@ import { findCrossedStepEnd } from '../state/tutorialStorage';
 
 export type SolidCameraPreset = '3_4' | 'lateral' | 'superior';
 
+/** Default vertical field of view (deg) used by the workshop camera. */
+export const DEFAULT_CAMERA_FOV = 36;
+/** Allowed FOV range: wider = farther away, narrower = closer. */
+export const MIN_CAMERA_FOV = 18;
+export const MAX_CAMERA_FOV = 76;
+
 export interface SolidWorkshopViewportProps {
   solidId: PlatonicSolidId;
   stickLengthCm: number;
@@ -61,6 +67,8 @@ export interface SolidWorkshopViewportProps {
   cameraPreset: SolidCameraPreset;
   cameraPresetSeq: number;
   resetCameraSeq?: number;
+  /** Vertical field of view in degrees (zoom out = wider fov). */
+  fov?: number;
   onProgressTick: (nextProgress: number) => void;
   onManualStepComplete?: (stepIndex: number, endProgress: number) => void;
   onUserCameraControl?: (isManual: boolean) => void;
@@ -340,6 +348,7 @@ export const SolidWorkshopViewport = forwardRef<
   const lastReportedProgressRef = useRef(props.progress);
   const holdPauseRef = useRef(0);
   const userManualCameraRef = useRef(false);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
 
   useEffect(() => {
     if (Math.abs(props.progress - lastReportedProgressRef.current) > 0.0005) {
@@ -446,8 +455,17 @@ export const SolidWorkshopViewport = forwardRef<
       propsRef.current.cameraPreset,
     );
 
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.2, 360);
+    const camera = new THREE.PerspectiveCamera(
+      Math.max(
+        MIN_CAMERA_FOV,
+        Math.min(MAX_CAMERA_FOV, propsRef.current.fov ?? DEFAULT_CAMERA_FOV),
+      ),
+      width / height,
+      0.2,
+      360,
+    );
     camera.position.set(...initialCam.pos);
+    cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(...initialCam.target);
@@ -2098,6 +2116,21 @@ export const SolidWorkshopViewport = forwardRef<
   useEffect(() => {
     sceneApiRef.current?.rebuildSolidGeometries();
   }, [props.solidId, props.stickLengthCm, props.explodeFactor]);
+
+  // Zoom (field of view) can change at any time, even while the animation runs:
+  // it only touches the projection matrix, never the assembly or camera path.
+  useEffect(() => {
+    const cam = cameraRef.current;
+    if (!cam) return;
+    const next = Math.max(
+      MIN_CAMERA_FOV,
+      Math.min(MAX_CAMERA_FOV, props.fov ?? DEFAULT_CAMERA_FOV),
+    );
+    if (Math.abs(cam.fov - next) < 0.01) return;
+    cam.fov = next;
+    cam.updateProjectionMatrix();
+    sceneApiRef.current?.requestRender();
+  }, [props.fov]);
 
   useEffect(() => {
     sceneApiRef.current?.triggerCameraTransition(props.cameraPreset);

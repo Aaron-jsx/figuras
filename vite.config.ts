@@ -2,13 +2,44 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+
+function libreDwgWasmPlugin(): Plugin {
+  const wasmSrc = path.resolve(
+    __dirname,
+    'node_modules/@mlightcad/libredwg-web/wasm/libredwg-web.wasm',
+  );
+  return {
+    name: 'libredwg-wasm-assets',
+    configureServer(server) {
+      server.middlewares.use('/wasm/libredwg-web.wasm', (_req, res, next) => {
+        if (!fs.existsSync(wasmSrc)) {
+          next();
+          return;
+        }
+        res.setHeader('Content-Type', 'application/wasm');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        fs.createReadStream(wasmSrc).pipe(res);
+      });
+    },
+    closeBundle(error?: Error): void {
+      if (error) return;
+      const distDir = path.resolve(__dirname, 'dist');
+      if (fs.existsSync(distDir) && fs.existsSync(wasmSrc)) {
+        const destDir = path.resolve(distDir, 'wasm');
+        fs.mkdirSync(destDir, {recursive: true});
+        fs.copyFileSync(wasmSrc, path.resolve(destDir, 'libredwg-web.wasm'));
+      }
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      libreDwgWasmPlugin(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -28,6 +59,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    worker: {
+      format: 'es' as const,
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

@@ -249,27 +249,29 @@ export function ExercisesSheet({
                   </button>
 
                   {!multiMode && (
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
                           onSelectExercise(ex);
                           onClose();
                         }}
-                        title="Enfocar ejercicio"
-                        aria-label={`Enfocar ${ex.code}`}
-                        className="tactile-btn flex h-10 w-10 items-center justify-center rounded-lg border border-current/10 hover:bg-current/8"
+                        title="Ver ejercicio en el plano"
+                        aria-label={`Ver ${ex.code}`}
+                        className="tactile-btn inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-blue-600/12 px-2.5 text-[11px] font-bold text-blue-600 hover:bg-blue-600/20"
                       >
-                        <Focus className="h-4 w-4" />
+                        <Focus className="h-3.5 w-3.5 shrink-0" />
+                        <span>Ver</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onExportExercises([ex.id])}
                         title="Exportar a PDF"
                         aria-label={`Exportar ${ex.code} a PDF`}
-                        className="tactile-btn flex h-10 w-10 items-center justify-center rounded-lg border border-current/10 hover:bg-current/8"
+                        className="tactile-btn inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-current/12 px-2.5 text-[11px] font-semibold hover:bg-current/8"
                       >
-                        <FileDown className="h-4 w-4" />
+                        <FileDown className="h-3.5 w-3.5 shrink-0" />
+                        <span>PDF</span>
                       </button>
                     </div>
                   )}

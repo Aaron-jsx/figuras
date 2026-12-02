@@ -460,8 +460,8 @@ export class Canvas2DFallbackViewer {
           ctx.stroke();
         } else if (e.kind === 'text' && e.text && e.x1 !== undefined && e.y1 !== undefined && e.height !== undefined) {
           const fontPx = e.height * this.pxPerUnit;
-          // Text LOD: skip tiny sub-3px texts when zoomed far out
-          if (fontPx < 3.5) continue;
+          // Text LOD: skip only tiny sub-2px texts when zoomed far out
+          if (fontPx < 2.0) continue;
           ctx.save();
           ctx.translate(toSX(e.x1), toSY(e.y1));
           if (e.rotation) ctx.rotate(-e.rotation);

@@ -8,6 +8,7 @@ export interface CalcoExerciseGroup {
   title: string;
   sheets: ExerciseSheet[];
   totalEntities: number;
+  isEmptyTemplate: boolean;
 }
 
 export function extractLaminaNumber(code: string): number {
@@ -32,8 +33,11 @@ export function normalizeExerciseTitle(rawTitle: string): string {
 export function buildExerciseHierarchy(sheets: ExerciseSheet[]): CalcoExerciseGroup[] {
   if (sheets.length === 0) return [];
 
-  // Sort all sheets numerically by lámina number first, then spatial index
+  // Sort populated exercises first, then numerically by lámina number
   const ordered = [...sheets].sort((a, b) => {
+    const ea = a.isEmptyTemplate ? 1 : 0;
+    const eb = b.isEmptyTemplate ? 1 : 0;
+    if (ea !== eb) return ea - eb;
     const na = extractLaminaNumber(a.code);
     const nb = extractLaminaNumber(b.code);
     if (na !== nb) return na - nb;
@@ -45,10 +49,11 @@ export function buildExerciseHierarchy(sheets: ExerciseSheet[]): CalcoExerciseGr
 
   for (const sheet of ordered) {
     const cleanTitle = normalizeExerciseTitle(sheet.title) || sheet.code;
-    const key = cleanTitle
+    const isEmpty = Boolean(sheet.isEmptyTemplate);
+    const key = `${isEmpty ? 'tpl' : 'ex'}:${cleanTitle
       .toLowerCase()
       .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
+      .replace(/[\u0300-\u036f]/g, '')}`;
 
     let group = groupMap.get(key);
     if (!group) {
@@ -58,12 +63,13 @@ export function buildExerciseHierarchy(sheets: ExerciseSheet[]): CalcoExerciseGr
         title: cleanTitle,
         sheets: [],
         totalEntities: 0,
+        isEmptyTemplate: isEmpty,
       };
       groupMap.set(key, group);
       groups.push(group);
     }
     group.sheets.push(sheet);
-    group.totalEntities += sheet.entityCount;
+    group.totalEntities += sheet.geometryCount ?? sheet.entityCount;
   }
 
   return groups;

@@ -26,6 +26,7 @@ import {
   Ruler,
   SlidersHorizontal,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import {
   buildExerciseHierarchy,
@@ -58,6 +59,7 @@ import { CalcoExerciseDrawer } from './CalcoExerciseDrawer';
 import { CalcoTour, isCalcoTourDone } from './CalcoTour';
 
 export type CalcoViewMode = 'continuo' | 'individual' | 'figure';
+export type CalcoLightProfile = 'normal' | 'max_light' | 'reinforced' | 'precision' | 'custom';
 
 interface CalcoModeWorkspaceProps {
   scene: CalcoSceneData;
@@ -162,7 +164,9 @@ export function CalcoModeWorkspace({
     return prefetchAdjacentExercises(db, groups, activeGroupIdx);
   }, [db, groups, activeGroupIdx]);
 
-  // Visual tracing settings
+  // Visual tracing settings & intelligent lighting profiles
+  const [lightProfile, setLightProfile] = useState<CalcoLightProfile>('normal');
+  const [brightnessHint, setBrightnessHint] = useState<string | null>(null);
   const [principalWidthPx, setPrincipalWidthPx] = useState(1.6);
   const [auxiliarWidthPx, setAuxiliarWidthPx] = useState(0.95);
   const [distinguishAux, setDistinguishAux] = useState(true);
@@ -171,6 +175,45 @@ export function CalcoModeWorkspace({
   const [flipX, setFlipX] = useState(false);
   const [hideFrame, setHideFrame] = useState(false);
   const [autoRotateFit, setAutoRotateFit] = useState(false);
+
+  const applyLightingProfile = useCallback(async (profile: CalcoLightProfile) => {
+    setLightProfile(profile);
+    if (profile === 'normal') {
+      setInvertColors(false);
+      setPrincipalWidthPx(1.6);
+      setAuxiliarWidthPx(0.95);
+      setContrastPct(100);
+      setBrightnessHint(null);
+    } else if (profile === 'max_light') {
+      setInvertColors(false);
+      setPrincipalWidthPx(2.1);
+      setAuxiliarWidthPx(1.25);
+      setContrastPct(100);
+      setBrightnessHint(
+        'Tiquita, súbele todo el brillito al portátil para que puedas ver mejor las líneas a través de la hoja.'
+      );
+      window.setTimeout(() => setBrightnessHint(null), 6500);
+      try {
+        if (!document.fullscreenElement && rootRef.current?.requestFullscreen) {
+          await rootRef.current.requestFullscreen();
+        }
+      } catch {
+        // Non-fatal
+      }
+    } else if (profile === 'reinforced') {
+      setInvertColors(false);
+      setPrincipalWidthPx(2.8);
+      setAuxiliarWidthPx(1.6);
+      setContrastPct(100);
+      setBrightnessHint(null);
+    } else if (profile === 'precision') {
+      setInvertColors(false);
+      setPrincipalWidthPx(0.95);
+      setAuxiliarWidthPx(0.6);
+      setContrastPct(95);
+      setBrightnessHint(null);
+    }
+  }, []);
 
   // Camera readout
   const [camReadout, setCamReadout] = useState<CalcoCameraState>({
@@ -484,7 +527,15 @@ export function CalcoModeWorkspace({
     };
 
     acquireWakeLock();
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      // If user pressed Esc to exit browser fullscreen while locked, unlock cleanly too
+      if (!fs) {
+        setIsLocked(false);
+        setControlsHidden(false);
+      }
+    };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') acquireWakeLock();
     };
@@ -672,8 +723,8 @@ export function CalcoModeWorkspace({
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [
     activeGroupIdx,
     activePanel,
@@ -1158,6 +1209,16 @@ export function CalcoModeWorkspace({
             </div>
           )}
 
+          {/* Personalized Brightness Hint for Luz Máxima */}
+          {brightnessHint && (
+            <div className="pointer-events-none fixed top-24 left-1/2 z-30 w-[90vw] max-w-md -translate-x-1/2 animate-in fade-in slide-in-from-top-2 duration-200">
+              <div className="flex items-center gap-2.5 rounded-2xl border border-amber-400/50 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-950 shadow-xl">
+                <Sun className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>{brightnessHint}</span>
+              </div>
+            </div>
+          )}
+
           {/* Floating Up / Down Exercise Navigation Buttons */}
           {groups.length > 1 && (
             <div
@@ -1203,18 +1264,90 @@ export function CalcoModeWorkspace({
               controlsHidden ? 'opacity-0' : 'opacity-100'
             }`}
           >
-            {/* Panel: Trazo y Luz */}
+            {/* Panel: Trazo, Iluminación y Prueba de Visibilidad */}
             {activePanel === 'style' && (
-              <div className="pointer-events-auto mb-2 w-full max-w-md rounded-2xl border border-black/10 bg-white/96 p-4 text-[#0B0F19] shadow-2xl backdrop-blur-md">
+              <div className="pointer-events-auto mb-2 max-h-[65vh] w-full max-w-md overflow-y-auto rounded-2xl border border-black/10 bg-white/96 p-4 text-[#0B0F19] shadow-2xl backdrop-blur-md">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-black/55">
-                    Trazo y Mesa de Luz
+                    Iluminación, Trazo y Visibilidad
                   </span>
                   {perfMetrics && (
                     <span className="rounded-md bg-black/5 px-2 py-0.5 font-mono text-[10px] text-black/65">
                       {perfMetrics.drawableCount} ent · {perfMetrics.lastFrameMs}ms · {perfMetrics.fps}fps
                     </span>
                   )}
+                </div>
+
+                {/* Smart Lighting Profiles */}
+                <div className="mt-2.5">
+                  <p className="text-[11px] font-semibold text-black/60">Perfil de iluminación</p>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {(
+                      [
+                        ['normal', 'Calco normal'],
+                        ['max_light', 'Luz máxima'],
+                        ['reinforced', 'Trazos reforzados'],
+                        ['precision', 'Precisión'],
+                        ['custom', 'Personalizado'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => applyLightingProfile(id)}
+                        className={`h-8 rounded-xl border px-2 text-[11px] font-bold transition ${
+                          lightProfile === id
+                            ? id === 'max_light'
+                              ? 'border-amber-500 bg-amber-500 text-white'
+                              : 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-black/15 hover:bg-black/5'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Paper Visibility Calibration Test */}
+                <div className="mt-3 rounded-xl border border-black/10 bg-white p-2.5">
+                  <p className="text-[11px] font-bold text-[#0B0F19]">
+                    Prueba de visibilidad a través del papel
+                  </p>
+                  <p className="text-[10px] text-black/55">
+                    Pon la hoja encima y toca la línea más fina que distingas bien:
+                  </p>
+                  <div className="mt-2 grid grid-cols-5 gap-1.5">
+                    {[0.8, 1.2, 1.8, 2.4, 3.2].map((w) => {
+                      const active = Math.abs(principalWidthPx - w) < 0.12;
+                      return (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => {
+                            setPrincipalWidthPx(w);
+                            setAuxiliarWidthPx(Math.max(0.4, Math.round(w * 0.58 * 10) / 10));
+                            setLightProfile('custom');
+                          }}
+                          className={`flex flex-col items-center gap-1 rounded-lg border bg-white py-2 transition ${
+                            active
+                              ? 'border-blue-600 ring-2 ring-blue-600/20'
+                              : 'border-black/10 hover:border-black/30'
+                          }`}
+                        >
+                          <div className="flex h-4 w-full items-center justify-center px-2">
+                            <div
+                              style={{ height: `${w}px` }}
+                              className="w-full rounded-full bg-black"
+                            />
+                          </div>
+                          <span className="font-mono text-[9px] font-bold text-black/70">
+                            {w}px
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="mt-3 space-y-3">
@@ -1229,7 +1362,10 @@ export function CalcoModeWorkspace({
                       max={5}
                       step={0.1}
                       value={principalWidthPx}
-                      onChange={(e) => setPrincipalWidthPx(Number(e.target.value))}
+                      onChange={(e) => {
+                        setPrincipalWidthPx(Number(e.target.value));
+                        setLightProfile('custom');
+                      }}
                       className="mt-1 w-full accent-blue-600"
                     />
                   </div>
@@ -1766,6 +1902,22 @@ export function CalcoModeWorkspace({
 
             {/* Compact Bottom Light-Table Dock */}
             <div className="pointer-events-auto flex max-w-[96vw] flex-wrap items-center justify-center gap-1 rounded-2xl border border-black/10 bg-white/95 p-1.5 text-[#0B0F19] shadow-xl backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() =>
+                  applyLightingProfile(lightProfile === 'max_light' ? 'normal' : 'max_light')
+                }
+                title="Activar Luz Máxima (fondo blanco RGB 255,255,255)"
+                className={`flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold ${
+                  lightProfile === 'max_light'
+                    ? 'bg-amber-500 text-white shadow-sm'
+                    : 'hover:bg-black/5'
+                }`}
+              >
+                <Sun className="h-4 w-4" />
+                <span className="hidden sm:inline">Luz máx.</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setActivePanel((p) => (p === 'style' ? null : 'style'))}

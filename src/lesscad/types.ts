@@ -25,6 +25,8 @@ export interface ExerciseSheet {
   subtitle?: string;
   bounds: WorldBox2D;
   entityCount: number;
+  geometryCount?: number;
+  isEmptyTemplate?: boolean;
 }
 
 export interface CadLayerSnapshot {

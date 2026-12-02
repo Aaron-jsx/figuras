@@ -22,22 +22,32 @@ export function CalcoExerciseDrawer({
   onClose,
 }: CalcoExerciseDrawerProps) {
   const [query, setQuery] = useState('');
+  const [showTemplates, setShowTemplates] = useState(false);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
+
+  const templateGroupCount = useMemo(
+    () => groups.filter((g) => g.isEmptyTemplate).length,
+    [groups]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return groups.map((g, idx) => ({ group: g, idx }));
     return groups
       .map((g, idx) => ({ group: g, idx }))
-      .filter(
-        ({ group }) =>
+      .filter(({ group }) =>
+        showTemplates ? group.isEmptyTemplate : !group.isEmptyTemplate
+      )
+      .filter(({ group }) => {
+        if (!q) return true;
+        return (
           group.title.toLowerCase().includes(q) ||
           group.sheets.some(
             (s) =>
               s.code.toLowerCase().includes(q) || s.title.toLowerCase().includes(q)
           )
-      );
-  }, [groups, query]);
+        );
+      });
+  }, [groups, query, showTemplates]);
 
   // Lazily render real DWG thumbnails in small batches
   useEffect(() => {
@@ -137,7 +147,33 @@ export function CalcoExerciseDrawer({
           </div>
         </div>
 
-        <div className="border-b border-black/10 px-4 py-2.5">
+        <div className="space-y-2 border-b border-black/10 px-4 py-2.5">
+          {templateGroupCount > 0 && (
+            <div className="flex items-center gap-1.5 rounded-xl bg-black/[0.04] p-1">
+              <button
+                type="button"
+                onClick={() => setShowTemplates(false)}
+                className={`flex-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  !showTemplates
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'text-black/65 hover:text-black'
+                }`}
+              >
+                Ejercicios completos ({groups.length - templateGroupCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTemplates(true)}
+                className={`flex-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  showTemplates
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'text-black/65 hover:text-black'
+                }`}
+              >
+                Plantillas originales ({templateGroupCount})
+              </button>
+            </div>
+          )}
           <div className="flex items-center gap-2 rounded-xl border border-black/10 bg-black/[0.03] px-3 py-2">
             <Search className="h-4 w-4 text-black/45" />
             <input

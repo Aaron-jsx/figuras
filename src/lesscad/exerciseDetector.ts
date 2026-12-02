@@ -52,10 +52,11 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
 
   const texts: TextSample[] = [];
   const candidateFrames: WorldBox2D[] = [];
-  const allBounds: WorldBox2D[] = [];
+  const allEntities: Array<{ box: WorldBox2D; isText: boolean; isLongSpan: boolean }> = [];
 
   const iterator = modelSpace.newIterator();
   for (const entity of iterator as Iterable<AcDbEntity>) {
+    const isText = entity instanceof AcDbText || entity instanceof AcDbMText;
     if (entity instanceof AcDbText) {
       const content = cleanCadText(entity.textString || '');
       if (content) {
@@ -98,11 +99,17 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
     try {
       const ext = entity.geometricExtents;
       if (ext && Number.isFinite(ext.min.x) && Number.isFinite(ext.max.x)) {
-        allBounds.push({
-          minX: ext.min.x,
-          minY: ext.min.y,
-          maxX: ext.max.x,
-          maxY: ext.max.y,
+        const ew = ext.max.x - ext.min.x;
+        const eh = ext.max.y - ext.min.y;
+        allEntities.push({
+          box: {
+            minX: ext.min.x,
+            minY: ext.min.y,
+            maxX: ext.max.x,
+            maxY: ext.max.y,
+          },
+          isText,
+          isLongSpan: ew > 115 && eh > 95,
         });
       }
     } catch {
@@ -146,8 +153,31 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
       const subtitle = titleCandidates[1]?.text;
 
       let entityCount = 0;
-      for (const b of allBounds) {
-        if (boxesOverlap(frame, b)) entityCount++;
+      let geometryCount = 0;
+      const fw = frame.maxX - frame.minX;
+      const fh = frame.maxY - frame.minY;
+      // Inner safe margin (excludes outer border rectangles & bottom-right LAMINA label box)
+      const innerMinX = frame.minX + fw * 0.03;
+      const innerMaxX = frame.maxX - fw * 0.03;
+      const innerMinY = frame.minY + fh * 0.08;
+      const innerMaxY = frame.maxY - fh * 0.06;
+
+      for (const item of allEntities) {
+        if (boxesOverlap(frame, item.box)) {
+          entityCount++;
+          const cx = (item.box.minX + item.box.maxX) / 2;
+          const cy = (item.box.minY + item.box.maxY) / 2;
+          if (
+            !item.isText &&
+            !item.isLongSpan &&
+            cx >= innerMinX &&
+            cx <= innerMaxX &&
+            cy >= innerMinY &&
+            cy <= innerMaxY
+          ) {
+            geometryCount++;
+          }
+        }
       }
 
       return {
@@ -158,6 +188,8 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
         subtitle,
         bounds: frame,
         entityCount,
+        geometryCount,
+        isEmptyTemplate: geometryCount < 4,
       };
     });
 

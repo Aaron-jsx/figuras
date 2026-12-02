@@ -390,7 +390,7 @@ export class LessCadEngine {
       mode: AcEdOpenMode.Write,
       openViewMode: AcApOpenViewMode.Extents,
       progressiveRendering: false,
-      drawNoPlotLayers: false,
+      drawNoPlotLayers: true,
       sysVars: {
         modelbkcolor: bgColor,
         paperbkcolor: bgColor,

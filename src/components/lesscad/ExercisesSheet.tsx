@@ -26,12 +26,26 @@ export function ExercisesSheet({
 }: ExercisesSheetProps) {
   const [query, setQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string>('ALL');
+  const [showTemplates, setShowTemplates] = useState(false);
   const [multiMode, setMultiMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  const templateCount = useMemo(
+    () => exercises.filter((ex) => ex.isEmptyTemplate).length,
+    [exercises]
+  );
+
+  const scopedExercises = useMemo(
+    () =>
+      exercises.filter((ex) =>
+        showTemplates ? Boolean(ex.isEmptyTemplate) : !ex.isEmptyTemplate
+      ),
+    [exercises, showTemplates]
+  );
+
   const quickTags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const ex of exercises) {
+    for (const ex of scopedExercises) {
       const m = ex.code.match(/^(LAMINA|LÁMINA)\s*\d+/i);
       const tag = m ? m[0].toUpperCase().replace('LÁMINA', 'LAMINA') : null;
       if (tag) counts.set(tag, (counts.get(tag) ?? 0) + 1);
@@ -40,11 +54,11 @@ export function ExercisesSheet({
       .sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true }))
       .slice(0, 8)
       .map(([tag]) => tag);
-  }, [exercises]);
+  }, [scopedExercises]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return exercises.filter((ex) => {
+    return scopedExercises.filter((ex) => {
       if (activeTag !== 'ALL') {
         const normalizedCode = ex.code.toUpperCase().replace('LÁMINA', 'LAMINA');
         if (!normalizedCode.includes(activeTag)) return false;
@@ -56,7 +70,7 @@ export function ExercisesSheet({
         (ex.subtitle?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [exercises, query, activeTag]);
+  }, [scopedExercises, query, activeTag]);
 
   const isDark = theme === 'dark';
   const surface = isDark
@@ -142,6 +156,35 @@ export function ExercisesSheet({
               className={`w-full rounded-xl border py-2.5 pr-3 pl-9 text-sm outline-none focus:ring-2 focus:ring-blue-500/40 ${inputBg}`}
             />
           </div>
+
+          {templateCount > 0 && (
+            <div className="flex items-center gap-1.5 rounded-xl bg-current/5 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTemplates(false);
+                  setActiveTag('ALL');
+                }}
+                className={`flex-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  !showTemplates ? 'bg-blue-600 text-white shadow-sm' : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                Ejercicios completos ({exercises.length - templateCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTemplates(true);
+                  setActiveTag('ALL');
+                }}
+                className={`flex-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  showTemplates ? 'bg-slate-800 text-white shadow-sm' : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                Plantillas originales ({templateCount})
+              </button>
+            </div>
+          )}
 
           {quickTags.length > 0 && (
             <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">

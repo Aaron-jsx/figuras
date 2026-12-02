@@ -86,7 +86,7 @@ export async function getCachedExercises(key: string): Promise<ExerciseSheet[] |
     const db = await openCacheDb();
     return await new Promise((resolve) => {
       const tx = db.transaction(STORE_META, 'readonly');
-      const req = tx.objectStore(STORE_META).get(key);
+      const req = tx.objectStore(STORE_META).get(`${key}:v3`);
       req.onsuccess = () => {
         const rec = req.result as CachedMetaRecord | undefined;
         resolve(rec?.exercises ?? null);
@@ -107,7 +107,7 @@ export async function setCachedExercises(
     await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_META, 'readwrite');
       tx.objectStore(STORE_META).put({
-        key,
+        key: `${key}:v3`,
         exercises,
         cachedAt: Date.now(),
       } satisfies CachedMetaRecord);

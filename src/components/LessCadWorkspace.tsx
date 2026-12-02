@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -30,6 +30,7 @@ import {
   SunMedium,
   X,
 } from 'lucide-react';
+import { buildExerciseHierarchy } from '../lesscad/calcoHierarchy';
 import { type CalcoSceneData, extractCalcoScene } from '../lesscad/calcoModel';
 import {
   DEFAULT_DWG_FILENAME,
@@ -79,6 +80,7 @@ import {
 import { MeasurementsSheet } from './lesscad/MeasurementsSheet';
 import { PdfExportModal } from './lesscad/PdfExportModal';
 import { ProjectSheet } from './lesscad/ProjectSheet';
+import { SheetContextMenu } from './lesscad/SheetContextMenu';
 
 interface LessCadWorkspaceProps {
   onFullscreenChange?: (isFullscreen: boolean) => void;
@@ -163,8 +165,45 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
-  // Modo Calco (Digital Light Table)
+  // Modo Calco (Digital Light Table) & Interactive Sheet Selection
   const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
+  const savedReturnViewRef = useRef<WorldBox2D | null>(null);
+  const [hoveredSheet, setHoveredSheet] = useState<ExerciseSheet | null>(null);
+  const [hoveredRect, setHoveredRect] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const [contextSheet, setContextSheet] = useState<ExerciseSheet | null>(null);
+  const [contextAnchor, setContextAnchor] = useState<{ x: number; y: number } | null>(null);
+  const tapGestureRef = useRef<{
+    x: number;
+    y: number;
+    t: number;
+    pointers: Set<number>;
+    hadMultiTouch: boolean;
+  }>({ x: 0, y: 0, t: 0, pointers: new Set(), hadMultiTouch: false });
+
+  const exerciseGroups = useMemo(() => buildExerciseHierarchy(exercises), [exercises]);
+
+  const findSheetAtClientPoint = useCallback(
+    (clientX: number, clientY: number): ExerciseSheet | null => {
+      if (exercises.length === 0) return null;
+      const wp = lessCadEngine.screenToWorld(clientX, clientY);
+      if (!wp) return null;
+      return (
+        exercises.find(
+          (ex) =>
+            wp.x >= ex.bounds.minX &&
+            wp.x <= ex.bounds.maxX &&
+            wp.y >= ex.bounds.minY &&
+            wp.y <= ex.bounds.maxY
+        ) ?? null
+      );
+    },
+    [exercises]
+  );
 
   const openCalcoWithBounds = useCallback(
     (title: string, bounds?: WorldBox2D | null, cacheKey?: string) => {
@@ -173,6 +212,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         notifyStatus('Abre un plano primero para usar Modo Calco');
         return;
       }
+      savedReturnViewRef.current = lessCadEngine.getCurrentViewBox();
       const extracted = extractCalcoScene(db, title, bounds, cacheKey);
       setCalcoScene(extracted);
       onFullscreenChange?.(true);
@@ -814,24 +854,115 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           }
         }}
         onPointerDown={(e) => {
+          const tg = tapGestureRef.current;
+          tg.pointers.add(e.pointerId);
+          if (tg.pointers.size > 1) {
+            tg.hadMultiTouch = true;
+          } else {
+            tg.x = e.clientX;
+            tg.y = e.clientY;
+            tg.t = performance.now();
+            tg.hadMultiTouch = false;
+          }
           if (tourOpen && activeTourStep === 'pan' && activeTool === 'pan') {
             tourPanStartRef.current = { x: e.clientX, y: e.clientY };
           }
         }}
+        onPointerMove={(e) => {
+          if (activeTool !== 'pan' || regionSelecting || loading || errorMsg || e.pointerType === 'touch') {
+            return;
+          }
+          const hit = findSheetAtClientPoint(e.clientX, e.clientY);
+          setHoveredSheet(hit);
+          if (hit) {
+            const p1 = lessCadEngine.worldToScreen(hit.bounds.minX, hit.bounds.maxY);
+            const p2 = lessCadEngine.worldToScreen(hit.bounds.maxX, hit.bounds.minY);
+            if (p1 && p2) {
+              setHoveredRect({
+                x: Math.min(p1.x, p2.x),
+                y: Math.min(p1.y, p2.y),
+                w: Math.abs(p2.x - p1.x),
+                h: Math.abs(p2.y - p1.y),
+              });
+            }
+          } else {
+            setHoveredRect(null);
+          }
+        }}
+        onPointerLeave={() => {
+          setHoveredSheet(null);
+          setHoveredRect(null);
+        }}
         onPointerUp={(e) => {
+          const tg = tapGestureRef.current;
+          tg.pointers.delete(e.pointerId);
+          const dist = Math.hypot(e.clientX - tg.x, e.clientY - tg.y);
+          const dt = performance.now() - tg.t;
+
           if (tourOpen && activeTourStep === 'pan' && tourPanStartRef.current) {
-            const dist = Math.hypot(
+            const tourDist = Math.hypot(
               e.clientX - tourPanStartRef.current.x,
               e.clientY - tourPanStartRef.current.y
             );
             tourPanStartRef.current = null;
-            if (dist >= 24) {
+            if (tourDist >= 24) {
               triggerTourAction('pan');
             }
+          }
+
+          const maxTapDist = e.pointerType === 'touch' ? 16 : 8;
+          if (
+            !tg.hadMultiTouch &&
+            tg.pointers.size === 0 &&
+            dist < maxTapDist &&
+            dt < 450 &&
+            activeTool === 'pan' &&
+            !regionSelecting &&
+            !loading &&
+            !errorMsg &&
+            !tourOpen &&
+            e.button === 0
+          ) {
+            const hit = findSheetAtClientPoint(e.clientX, e.clientY);
+            if (hit) {
+              setActiveExerciseId(hit.id);
+              setContextSheet(hit);
+              setContextAnchor({ x: e.clientX, y: e.clientY });
+            } else {
+              setContextSheet(null);
+              setContextAnchor(null);
+            }
+          }
+        }}
+        onDoubleClick={(e) => {
+          if (activeTool !== 'pan' || regionSelecting || loading || errorMsg) return;
+          const hit = findSheetAtClientPoint(e.clientX, e.clientY);
+          if (hit) {
+            setContextSheet(null);
+            setActiveExerciseId(hit.id);
+            lessCadEngine.zoomToBox(hit.bounds, 0.14);
+            notifyStatus(`${hit.code} abierta`);
           }
         }}
         className="absolute inset-0 h-full w-full touch-none"
       />
+
+      {/* Subtle Interactive Sheet Hover Outline */}
+      {hoveredSheet && hoveredRect && hoveredRect.w > 18 && hoveredRect.h > 14 && !calcoScene && (
+        <div
+          style={{
+            left: hoveredRect.x,
+            top: hoveredRect.y,
+            width: hoveredRect.w,
+            height: hoveredRect.h,
+          }}
+          className="pointer-events-none fixed z-10 rounded-sm border-2 border-blue-500/65 bg-blue-500/[0.04] transition-all duration-75"
+        >
+          <span className="absolute -top-6 left-0 rounded-md bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow">
+            {hoveredSheet.code}
+          </span>
+        </div>
+      )}
 
       {/* Synchronized Vector SVG Overlay for Real Measurements & OSnap */}
       {!loading && !errorMsg && (
@@ -1831,6 +1962,46 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           returnToPanMode();
         }}
       />
+      <SheetContextMenu
+        sheet={contextSheet}
+        anchor={contextAnchor}
+        theme={theme}
+        exerciseGroup={
+          contextSheet
+            ? exerciseGroups.find((g) => g.sheets.some((s) => s.id === contextSheet.id)) ?? null
+            : null
+        }
+        totalGroups={exerciseGroups.length}
+        onClose={() => {
+          setContextSheet(null);
+          setContextAnchor(null);
+        }}
+        onOpenSheet={(s) => {
+          setActiveExerciseId(s.id);
+          lessCadEngine.zoomToBox(s.bounds, 0.14);
+          notifyStatus(`${s.code} · ${s.title}`);
+        }}
+        onZoomToSheet={(s) => {
+          setActiveExerciseId(s.id);
+          lessCadEngine.zoomToBox(s.bounds, 0.04);
+        }}
+        onCalcar={(s) => {
+          setActiveExerciseId(s.id);
+          openCalcoWithBounds(`${s.code} · ${s.title}`, s.bounds, s.id);
+        }}
+        onExportPdf={(s) => {
+          setPdfInitialScope('exercises');
+          setPdfInitialExercises([s.id]);
+          setPdfModalOpen(true);
+        }}
+        onOpenExerciseDrawer={() => setExercisesOpen(true)}
+        onSelectSiblingSheet={(s) => {
+          setActiveExerciseId(s.id);
+          setContextSheet(s);
+          lessCadEngine.zoomToBox(s.bounds, 0.14);
+        }}
+      />
+
       {/* Modo Calco (Digital Light Table Fullscreen Overlay) */}
       {calcoScene && (
         <CalcoModeWorkspace
@@ -1842,6 +2013,10 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           onExit={() => {
             setCalcoScene(null);
             onFullscreenChange?.(false);
+            if (savedReturnViewRef.current) {
+              const box = savedReturnViewRef.current;
+              window.setTimeout(() => lessCadEngine.zoomToBox(box, 0, false), 60);
+            }
           }}
         />
       )}

@@ -60,6 +60,14 @@ import { CalcoTour, isCalcoTourDone } from './CalcoTour';
 
 export type CalcoViewMode = 'continuo' | 'individual' | 'figure';
 export type CalcoLightProfile = 'normal' | 'max_light' | 'reinforced' | 'precision' | 'custom';
+export type CalcoInkProfile =
+  | 'intense_black'
+  | 'original_dwg'
+  | 'reinforced'
+  | 'ultraprecision'
+  | 'principal_focus'
+  | 'aux_attenuated'
+  | 'construction_colors';
 
 interface CalcoModeWorkspaceProps {
   scene: CalcoSceneData;
@@ -72,10 +80,12 @@ const SCALE_PRESETS = [1, 2, 5, 10, 20, 25, 50, 100];
 
 const PAPER_PRESETS: Array<{ id: string; label: string; widthCm: number; heightCm: number }> = [
   { id: 'none', label: 'Sin papel', widthCm: 0, heightCm: 0 },
+  { id: 'a5-h', label: 'A5 (21×14.8)', widthCm: 21.0, heightCm: 14.85 },
   { id: 'a4-h', label: 'A4 Horiz.', widthCm: 29.7, heightCm: 21.0 },
   { id: 'a4-v', label: 'A4 Vert.', widthCm: 21.0, heightCm: 29.7 },
   { id: 'carta-h', label: 'Carta H.', widthCm: 27.94, heightCm: 21.59 },
   { id: 'a3-h', label: 'A3 Horiz.', widthCm: 42.0, heightCm: 29.7 },
+  { id: 'custom', label: 'Personalizado', widthCm: 25, heightCm: 18 },
 ];
 
 interface SavedExerciseCalcoState {
@@ -191,8 +201,9 @@ export function CalcoModeWorkspace({
       setBrightnessHint(null);
     } else if (profile === 'max_light') {
       setInvertColors(false);
-      setPrincipalWidthPx(2.1);
-      setAuxiliarWidthPx(1.25);
+      setUseOriginalColors(false);
+      setPrincipalWidthPx(2.3);
+      setAuxiliarWidthPx(1.35);
       setContrastPct(100);
       setBrightnessHint(
         'Tiquita, súbele todo el brillito al portátil para que puedas ver mejor las líneas a través de la hoja.'
@@ -242,9 +253,18 @@ export function CalcoModeWorkspace({
   );
   const calibrationStale = isCalibrationStale(calibration);
 
-  // Precision overlays
+  // Precision overlays, Grid, Rulers & Focus Mode
   const [showGuides, setShowGuides] = useState(false);
+  const [showRulers, setShowRulers] = useState(false);
+  const [gridSpacingMm, setGridSpacingMm] = useState<number>(0);
   const [paperPresetId, setPaperPresetId] = useState('none');
+  const [customPaperW, setCustomPaperW] = useState('25');
+  const [customPaperH, setCustomPaperH] = useState('18');
+  const [inkProfile, setInkProfile] = useState<CalcoInkProfile>('intense_black');
+  const [auxOpacityMult, setAuxOpacityMult] = useState(0.55);
+  const [focusBox, setFocusBox] = useState<WorldBox2D | null>(null);
+  const [regionActionKind, setRegionActionKind] = useState<'zoom' | 'focus'>('zoom');
+  const [lockCareHint, setLockCareHint] = useState(false);
 
   // Staged tracing categories + individual DWG layers
   const [visibleCats, setVisibleCats] = useState<Record<CalcoCategory, boolean>>({
@@ -301,9 +321,63 @@ export function CalcoModeWorkspace({
 
   const effectivePxPerCm = calibration?.pxPerCm ?? tempPxPerCm;
   const activePaper = useMemo(() => {
+    if (paperPresetId === 'custom') {
+      const w = Number(customPaperW);
+      const h = Number(customPaperH);
+      return Number.isFinite(w) && w > 1 && Number.isFinite(h) && h > 1
+        ? { widthCm: w, heightCm: h }
+        : null;
+    }
     const p = PAPER_PRESETS.find((x) => x.id === paperPresetId);
     return p && p.widthCm > 0 ? { widthCm: p.widthCm, heightCm: p.heightCm } : null;
-  }, [paperPresetId]);
+  }, [paperPresetId, customPaperW, customPaperH]);
+
+  const applyInkProfile = useCallback((profile: CalcoInkProfile) => {
+    setInkProfile(profile);
+    if (profile === 'intense_black') {
+      setUseOriginalColors(false);
+      setPrincipalWidthPx(1.6);
+      setAuxiliarWidthPx(0.95);
+      setDistinguishAux(true);
+      setAuxOpacityMult(0.55);
+      setContrastPct(100);
+    } else if (profile === 'original_dwg' || profile === 'construction_colors') {
+      setUseOriginalColors(true);
+      setPrincipalWidthPx(profile === 'construction_colors' ? 1.8 : 1.5);
+      setAuxiliarWidthPx(1.0);
+      setDistinguishAux(profile === 'construction_colors');
+      setAuxOpacityMult(0.65);
+      setContrastPct(100);
+    } else if (profile === 'reinforced') {
+      setUseOriginalColors(false);
+      setPrincipalWidthPx(2.8);
+      setAuxiliarWidthPx(1.6);
+      setDistinguishAux(true);
+      setAuxOpacityMult(0.75);
+      setContrastPct(100);
+    } else if (profile === 'ultraprecision') {
+      setUseOriginalColors(false);
+      setPrincipalWidthPx(0.75);
+      setAuxiliarWidthPx(0.45);
+      setDistinguishAux(true);
+      setAuxOpacityMult(0.45);
+      setContrastPct(95);
+    } else if (profile === 'principal_focus') {
+      setUseOriginalColors(false);
+      setPrincipalWidthPx(2.4);
+      setAuxiliarWidthPx(0.65);
+      setDistinguishAux(true);
+      setAuxOpacityMult(0.28);
+      setContrastPct(100);
+    } else if (profile === 'aux_attenuated') {
+      setUseOriginalColors(false);
+      setPrincipalWidthPx(1.7);
+      setAuxiliarWidthPx(0.6);
+      setDistinguishAux(true);
+      setAuxOpacityMult(0.22);
+      setContrastPct(100);
+    }
+  }, []);
 
   const showExerciseTransition = useCallback((group: CalcoExerciseGroup) => {
     if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
@@ -429,10 +503,14 @@ export function CalcoModeWorkspace({
       principalWidthPx,
       auxiliarWidthPx,
       distinguishAux,
+      auxOpacityMultiplier: auxOpacityMult,
       contrastPct,
       invertColors,
       useOriginalColors,
       showAlignmentGuides: showGuides,
+      gridSpacingMm,
+      showRulers,
+      focusBox,
       paperMarginCm: activePaper,
       pxPerCm: effectivePxPerCm,
       visibleCats: {
@@ -448,10 +526,14 @@ export function CalcoModeWorkspace({
     principalWidthPx,
     auxiliarWidthPx,
     distinguishAux,
+    auxOpacityMult,
     contrastPct,
     invertColors,
     useOriginalColors,
     showGuides,
+    gridSpacingMm,
+    showRulers,
+    focusBox,
     activePaper,
     effectivePxPerCm,
     visibleCats,
@@ -868,11 +950,15 @@ export function CalcoModeWorkspace({
             maxX: Math.max(p1.x, p2.x),
             maxY: Math.max(p1.y, p2.y),
           };
+          if (regionActionKind === 'focus') {
+            setFocusBox(box);
+          }
           renderer.fitBox(box, 'contain', false, 8);
           setActiveScaleDenom(null);
         }
       }
       setRegionSelectMode(false);
+      setRegionActionKind('zoom');
       return;
     }
 
@@ -1046,6 +1132,13 @@ export function CalcoModeWorkspace({
               strokeLinecap="round"
             />
           </svg>
+        </div>
+      )}
+
+      {/* Discreet 2.2s Paper Care Tip right after locking */}
+      {isLocked && lockCareHint && (
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full bg-black/75 px-4 py-1.5 text-[11px] font-medium text-white shadow-lg">
+          Apoya el papel suavemente sin presionar la pantalla · Esc o mantén pulsado para salir
         </div>
       )}
 
@@ -1316,6 +1409,37 @@ export function CalcoModeWorkspace({
                   </div>
                 </div>
 
+                {/* Modo Tinta Reforzada (7 Perfiles) */}
+                <div className="mt-2.5">
+                  <p className="text-[11px] font-semibold text-black/60">Modo tinta reforzada</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {(
+                      [
+                        ['intense_black', 'Negro intenso'],
+                        ['original_dwg', 'Original DWG'],
+                        ['reinforced', 'Trazos reforzados'],
+                        ['ultraprecision', 'Ultraprecisión'],
+                        ['principal_focus', 'Principales dest.'],
+                        ['aux_attenuated', 'Aux. atenuadas'],
+                        ['construction_colors', 'Colores constr.'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => applyInkProfile(id)}
+                        className={`h-7 rounded-lg border px-2 text-[10px] font-bold transition ${
+                          inkProfile === id
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-black/15 hover:bg-black/5'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Paper Visibility Calibration Test */}
                 <div className="mt-3 rounded-xl border border-black/10 bg-white p-2.5">
                   <p className="text-[11px] font-bold text-[#0B0F19]">
@@ -1532,7 +1656,32 @@ export function CalcoModeWorkspace({
                 </div>
 
                 <div className="mt-3.5 border-t border-black/10 pt-3">
-                  <p className="text-[11px] font-semibold text-black/65">Márgenes de hoja guía</p>
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-semibold text-black/65">
+                      Asistente de tamaño de papel
+                    </p>
+                    {activePaper && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const bw = Math.max(1, activeBox.maxX - activeBox.minX);
+                          const bh = Math.max(1, activeBox.maxY - activeBox.minY);
+                          const pwPx = activePaper.widthCm * effectivePxPerCm * 0.92;
+                          const phPx = activePaper.heightCm * effectivePxPerCm * 0.92;
+                          const fitPaperScale = Math.min(pwPx / bw, phPx / bh);
+                          rendererRef.current?.setCamera({
+                            centerX: (activeBox.minX + activeBox.maxX) / 2,
+                            centerY: (activeBox.minY + activeBox.maxY) / 2,
+                            pxPerUnit: fitPaperScale,
+                          });
+                          setActiveScaleDenom(null);
+                        }}
+                        className="rounded-lg bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-500/25"
+                      >
+                        Ajustar a la hoja
+                      </button>
+                    )}
+                  </div>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {PAPER_PRESETS.map((p) => (
                       <button
@@ -1549,6 +1698,59 @@ export function CalcoModeWorkspace({
                       </button>
                     ))}
                   </div>
+                  {paperPresetId === 'custom' && (
+                    <div className="mt-2 flex items-center gap-2 text-xs">
+                      <input
+                        type="number"
+                        min={5}
+                        max={100}
+                        value={customPaperW}
+                        onChange={(e) => setCustomPaperW(e.target.value)}
+                        className="h-8 w-16 rounded-lg border border-black/15 px-2 text-center font-mono text-xs"
+                      />
+                      <span>×</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={100}
+                        value={customPaperH}
+                        onChange={(e) => setCustomPaperH(e.target.value)}
+                        className="h-8 w-16 rounded-lg border border-black/15 px-2 text-center font-mono text-xs"
+                      />
+                      <span className="text-[11px] text-black/60">cm</span>
+                    </div>
+                  )}
+                  {((activePaper &&
+                    (activePaper.widthCm * effectivePxPerCm > window.innerWidth - 16 ||
+                      activePaper.heightCm * effectivePxPerCm > window.innerHeight - 16)) ||
+                    Number(physicalWcm) * effectivePxPerCm > window.innerWidth ||
+                    Number(physicalHcm) * effectivePxPerCm > window.innerHeight) && (
+                    <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-amber-500/35 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                      <span>
+                        El tamaño físico supera tu pantalla ({Math.round(window.innerWidth / effectivePxPerCm)}×
+                        {Math.round(window.innerHeight / effectivePxPerCm)} cm útiles).
+                      </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTilesEnabled(true);
+                            setActivePanel('tiles');
+                          }}
+                          className="rounded-lg bg-amber-600 px-2 py-1 text-[10px] font-bold text-white"
+                        >
+                          Dividir en regiones
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyFit('sheet', 'contain')}
+                          className="rounded-lg border border-amber-600/30 bg-white px-2 py-1 text-[10px] font-bold text-amber-900"
+                        >
+                          Ajustar visualmente
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-3.5 border-t border-black/10 pt-3">
@@ -1743,7 +1945,34 @@ export function CalcoModeWorkspace({
                   </div>
                 )}
 
-                <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-black/10 pt-3">
+                {/* Calco Asistido: Cuadrícula calibrada, Reglas y Enfoque */}
+                <div className="mt-3.5 border-t border-black/10 pt-3">
+                  <p className="text-[11px] font-semibold text-black/65">Cuadrícula calibrada</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {[
+                      [0, 'Sin cuadrícula'],
+                      [5, '5 mm'],
+                      [10, '1 cm'],
+                      [20, '2 cm'],
+                      [50, '5 cm'],
+                    ].map(([mm, label]) => (
+                      <button
+                        key={mm}
+                        type="button"
+                        onClick={() => setGridSpacingMm(Number(mm))}
+                        className={`h-7 rounded-lg border px-2 text-[10px] font-bold ${
+                          gridSpacingMm === Number(mm)
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-black/15 hover:bg-black/5'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-black/10 pt-3">
                   <button
                     type="button"
                     onClick={() => setShowGuides((v) => !v)}
@@ -1758,6 +1987,18 @@ export function CalcoModeWorkspace({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setShowRulers((v) => !v)}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+                      showRulers
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-black/15 hover:bg-black/5'
+                    }`}
+                  >
+                    <Ruler className="h-3.5 w-3.5" />
+                    Reglas bordes
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setAutoRotateFit((v) => !v)}
                     className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
                       autoRotateFit
@@ -1766,8 +2007,30 @@ export function CalcoModeWorkspace({
                     }`}
                   >
                     <RotateCw className="h-3.5 w-3.5" />
-                    Auto-rotar al ajustar
+                    Auto-rotar
                   </button>
+                  {viewMode !== 'continuo' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (focusBox) {
+                          setFocusBox(null);
+                        } else {
+                          setRegionActionKind('focus');
+                          setRegionSelectMode(true);
+                          setActivePanel(null);
+                        }
+                      }}
+                      className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+                        focusBox
+                          ? 'border-amber-600 bg-amber-500 text-white'
+                          : 'border-black/15 hover:bg-black/5'
+                      }`}
+                    >
+                      <Crop className="h-3.5 w-3.5" />
+                      {focusBox ? 'Quitar enfoque' : 'Enfocar figura'}
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -2003,6 +2266,8 @@ export function CalcoModeWorkspace({
                   setActivePanel(null);
                   setExercisesDrawerOpen(false);
                   setIsLocked(true);
+                  setLockCareHint(true);
+                  window.setTimeout(() => setLockCareHint(false), 2400);
                 }}
                 className="flex h-10 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
               >

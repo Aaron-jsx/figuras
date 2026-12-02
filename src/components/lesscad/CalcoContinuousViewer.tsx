@@ -301,7 +301,7 @@ export function CalcoContinuousViewer({
         isLocked
           ? 'overflow-hidden py-4'
           : 'overflow-y-auto pt-16 pb-24'
-      } ${invertColors ? 'bg-black' : 'bg-[#F3F4F6]'}`}
+      } ${invertColors ? 'bg-black' : 'bg-white'}`}
     >
       <div className="flex flex-col gap-5">
         {sheets.map((sheet, idx) => (

@@ -9,6 +9,7 @@ import {
   Printer,
   X,
 } from 'lucide-react';
+import { extractCalcoScene } from '../../lesscad/calcoModel';
 import { formatCadError, lessCadEngine } from '../../lesscad/engine';
 import type { MeasurementRecord } from '../../lesscad/measurements';
 import {
@@ -183,20 +184,114 @@ export function PdfExportModal({
   };
 
   const handleDownloadPng = () => {
-    const canvas = document.querySelector<HTMLCanvasElement>(
-      '[data-testid="lesscad-canvas-host"] canvas'
-    );
-    if (!canvas) {
-      setErrorMsg('No se encontró el lienzo activo para capturar PNG.');
+    const db = lessCadEngine.getDatabase();
+    if (!db) {
+      setErrorMsg('Abre un plano primero para exportar PNG.');
       return;
     }
-    const stem = fileName.replace(/\.(dwg|dxf)$/i, '');
-    canvas.toBlob((blob) => {
+
+    let targetBounds = lessCadEngine.getCurrentViewBox();
+    let targetTitle = fileName.replace(/\.(dwg|dxf)$/i, '');
+    let cacheKey: string | undefined;
+
+    if (config.scope === 'exercises' && config.selectedExerciseIds.length > 0) {
+      const ex = exercises.find((e) => e.id === config.selectedExerciseIds[0]);
+      if (ex) {
+        targetBounds = ex.bounds;
+        targetTitle = `${ex.code}`;
+        cacheKey = ex.id;
+      }
+    } else if (config.scope === 'region' && regionBox) {
+      targetBounds = regionBox;
+      targetTitle = `${targetTitle}-region`;
+    }
+
+    const scene = extractCalcoScene(db, targetTitle, targetBounds, cacheKey);
+    const bw = Math.max(1, scene.bounds.maxX - scene.bounds.minX);
+    const bh = Math.max(1, scene.bounds.maxY - scene.bounds.minY);
+
+    const outW = 2400;
+    const outH = Math.max(800, Math.min(3200, Math.round(outW * (bh / bw))));
+    const pad = 48;
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = outW;
+    offscreen.height = outH;
+    const ctx = offscreen.getContext('2d', { alpha: false });
+    if (!ctx) {
+      setErrorMsg('No se pudo generar la imagen PNG.');
+      return;
+    }
+
+    const isDarkBg = theme === 'dark' && config.colorMode !== 'monochrome';
+    ctx.fillStyle = isDarkBg ? '#0E1116' : '#FFFFFF';
+    ctx.fillRect(0, 0, outW, outH);
+
+    const scale = Math.min((outW - pad * 2) / bw, (outH - pad * 2) / bh);
+    const cx = (scene.bounds.minX + scene.bounds.maxX) / 2;
+    const cy = (scene.bounds.minY + scene.bounds.maxY) / 2;
+
+    ctx.save();
+    ctx.translate(outW / 2, outH / 2);
+    ctx.scale(scale, -scale);
+    ctx.translate(-cx, -cy);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1.4 / scale, 0.05);
+
+    const mono = config.colorMode === 'monochrome';
+    for (const d of scene.drawables) {
+      let col = mono ? '#000000' : d.color ?? '#111827';
+      if (isDarkBg && (col === '#111827' || col === '#000000')) col = '#F1F5F9';
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+
+      if (d.kind === 'line') {
+        ctx.beginPath();
+        ctx.moveTo(d.x1, d.y1);
+        ctx.lineTo(d.x2, d.y2);
+        ctx.stroke();
+      } else if (d.kind === 'polyline' && d.points.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(d.points[0].x, d.points[0].y);
+        for (let i = 1; i < d.points.length; i++) {
+          ctx.lineTo(d.points[i].x, d.points[i].y);
+        }
+        if (d.closed) ctx.closePath();
+        ctx.stroke();
+      } else if (d.kind === 'circle' && d.r > 0) {
+        ctx.beginPath();
+        ctx.arc(d.cx, d.cy, d.r, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (d.kind === 'arc' && d.r > 0) {
+        ctx.beginPath();
+        ctx.arc(d.cx, d.cy, d.r, d.startAngle, d.endAngle);
+        ctx.stroke();
+      } else if (d.kind === 'ellipse') {
+        ctx.beginPath();
+        ctx.ellipse(d.cx, d.cy, d.rx, d.ry, d.rotation, d.startAngle, d.endAngle);
+        ctx.stroke();
+      } else if (d.kind === 'text' && d.text) {
+        const fontPx = d.height * scale;
+        if (fontPx < 3) continue;
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        if (d.rotation) ctx.rotate(d.rotation);
+        ctx.scale(1 / scale, -1 / scale);
+        ctx.font = `500 ${Math.min(72, fontPx)}px Archivo, sans-serif`;
+        ctx.fillText(d.text, 0, 0);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+
+    const safeName = targetTitle.replace(/[^\w\-áéíóúñÁÉÍÓÚÑ\s]/g, '').trim() || 'lesscad';
+    offscreen.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${stem}.png`;
+      a.download = `${safeName}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();

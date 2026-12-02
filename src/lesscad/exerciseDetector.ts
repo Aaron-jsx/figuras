@@ -162,32 +162,33 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
 
   // Reconstruct exact LINE-based rectangles anchored by LAMINA texts
   const laminaTexts = texts.filter((t) => /^(lamina|lámina)\s*[\dA-Za-z-]+/i.test(t.text));
-  const tol = 2.0;
+  const tol = 3.5;
 
   for (const lt of laminaTexts) {
     // Find bottom (or enclosing) horizontal border line near this LAMINA label
     const bottomCandidates = horizLines
       .filter(
         (h) =>
-          h.y <= lt.y + 4 &&
-          lt.y - h.y <= 45 &&
-          lt.x >= h.x1 - 5 &&
-          lt.x <= h.x2 + 5
+          h.y <= lt.y + 6 &&
+          lt.y - h.y <= 50 &&
+          lt.x >= h.x1 - 8 &&
+          lt.x <= h.x2 + 8
       )
       .sort((a, b) => b.len - a.len || a.y - b.y);
 
     const bot = bottomCandidates[0];
     if (!bot) continue;
 
-    // Find matching vertical border line at left or right edge
+    // Find matching vertical border line at left or right edge (preferring ~210 height)
     const vMatch = vertLines
       .filter(
         (v) =>
           (Math.abs(v.x - bot.x1) < tol || Math.abs(v.x - bot.x2) < tol) &&
           v.y1 - tol <= bot.y &&
-          v.y2 + tol >= bot.y
+          v.y2 + tol >= bot.y &&
+          v.len <= 320
       )
-      .sort((a, b) => b.len - a.len)[0];
+      .sort((a, b) => Math.abs(a.len - 210) - Math.abs(b.len - 210))[0];
 
     if (vMatch) {
       candidateFrames.push({
@@ -197,12 +198,12 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
         maxY: vMatch.y2,
       });
     } else {
-      // Check if there is a top horizontal border line with matching x1..x2 above bot
+      // Check if there is a top horizontal border line within normal sheet height (150..260)
       const topMatch = horizLines
         .filter(
           (t) =>
-            t.y > bot.y + 100 &&
-            t.y <= bot.y + 600 &&
+            t.y >= bot.y + 150 &&
+            t.y <= bot.y + 260 &&
             Math.abs(t.x1 - bot.x1) < tol &&
             Math.abs(t.x2 - bot.x2) < tol
         )
@@ -244,7 +245,7 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
       );
       const overlapArea = ix * iy;
       const minArea = Math.min(getBoxArea(existing), getBoxArea(frame));
-      return minArea > 0 && overlapArea / minArea > 0.55;
+      return minArea > 0 && overlapArea / minArea > 0.82;
     });
     if (!isDuplicate) {
       uniqueFrames.push(frame);

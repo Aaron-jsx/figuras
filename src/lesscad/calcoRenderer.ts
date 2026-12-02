@@ -13,10 +13,14 @@ export interface CalcoRenderStyle {
   principalWidthPx: number;
   auxiliarWidthPx: number;
   distinguishAux: boolean;
+  auxOpacityMultiplier?: number;
   contrastPct: number;
   invertColors: boolean;
   useOriginalColors?: boolean;
   showAlignmentGuides: boolean;
+  gridSpacingMm?: number;
+  showRulers?: boolean;
+  focusBox?: WorldBox2D | null;
   paperMarginCm: { widthCm: number; heightCm: number } | null;
   pxPerCm: number;
   visibleCats: Record<CalcoCategory, boolean>;
@@ -97,7 +101,19 @@ export class CalcoLightTableRenderer {
 
   constructor(canvas: HTMLCanvasElement, onCameraSync?: (cam: CalcoCameraState) => void) {
     this.canvas = canvas;
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d', {
+        alpha: false,
+        desynchronized: true,
+        colorSpace: 'display-p3',
+      } as CanvasRenderingContext2DSettings);
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) {
+      ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    }
     if (!ctx) throw new Error('Canvas 2D no disponible');
     this.ctx = ctx;
     this.onCameraSync = onCameraSync;
@@ -342,7 +358,8 @@ export class CalcoLightTableRenderer {
 
     const alpha = Math.max(0.12, Math.min(1, this.style.contrastPct / 100));
     const inkRgb = this.style.invertColors ? '255, 255, 255' : '0, 0, 0';
-    const auxAlpha = this.style.distinguishAux ? Math.max(0.22, alpha * 0.55) : alpha;
+    const auxMult = this.style.auxOpacityMultiplier ?? 0.55;
+    const auxAlpha = this.style.distinguishAux ? Math.max(0.15, alpha * auxMult) : alpha;
 
     const { centerX, centerY, pxPerUnit, rotationDeg, flipX } = this.camera;
 
@@ -353,6 +370,19 @@ export class CalcoLightTableRenderer {
     if (flipX) ctx.scale(-1, 1);
     ctx.scale(pxPerUnit, -pxPerUnit);
     ctx.translate(-centerX, -centerY);
+
+    // Optional Focus Mode clip (isolates a selected figure/region without altering geometry)
+    if (this.style.focusBox) {
+      const fb = this.style.focusBox;
+      ctx.beginPath();
+      ctx.rect(
+        fb.minX,
+        fb.minY,
+        Math.max(0.1, fb.maxX - fb.minX),
+        Math.max(0.1, fb.maxY - fb.minY)
+      );
+      ctx.clip();
+    }
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -443,6 +473,69 @@ export class CalcoLightTableRenderer {
 
     // Screen-space overlays (ONLY when unlocked! Zero UI when locked)
     if (!this.style.isLocked) {
+      // Calibrated mm/cm grid
+      if (this.style.gridSpacingMm && this.style.gridSpacingMm > 0 && this.style.pxPerCm > 5) {
+        const stepPx = (this.style.gridSpacingMm / 10) * this.style.pxPerCm;
+        if (stepPx >= 6) {
+          ctx.save();
+          ctx.strokeStyle = this.style.invertColors
+            ? 'rgba(148, 163, 184, 0.16)'
+            : 'rgba(15, 23, 42, 0.08)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          const startX = (w / 2) % stepPx;
+          for (let gx = startX; gx < w; gx += stepPx) {
+            ctx.moveTo(gx, 0);
+            ctx.lineTo(gx, h);
+          }
+          const startY = (h / 2) % stepPx;
+          for (let gy = startY; gy < h; gy += stepPx) {
+            ctx.moveTo(0, gy);
+            ctx.lineTo(w, gy);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Calibrated physical edge rulers (cm & 5mm ticks)
+      if (this.style.showRulers && this.style.pxPerCm > 10) {
+        const pxCm = this.style.pxPerCm;
+        ctx.save();
+        ctx.fillStyle = this.style.invertColors ? 'rgba(15, 23, 42, 0.85)' : 'rgba(248, 250, 252, 0.9)';
+        ctx.fillRect(0, 0, w, 20);
+        ctx.fillRect(0, 0, 20, h);
+        ctx.strokeStyle = this.style.invertColors ? 'rgba(255,255,255,0.4)' : 'rgba(15,23,42,0.35)';
+        ctx.fillStyle = this.style.invertColors ? '#E2E8F0' : '#0F172A';
+        ctx.font = '600 9px monospace';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let cm = 0; cm * pxCm < w; cm++) {
+          const x = 20 + cm * pxCm;
+          ctx.moveTo(x, 12);
+          ctx.lineTo(x, 20);
+          if (cm > 0) ctx.fillText(`${cm}`, x + 2, 10);
+          const halfX = x + pxCm * 0.5;
+          if (halfX < w) {
+            ctx.moveTo(halfX, 15);
+            ctx.lineTo(halfX, 20);
+          }
+        }
+        for (let cm = 0; cm * pxCm < h; cm++) {
+          const y = 20 + cm * pxCm;
+          ctx.moveTo(12, y);
+          ctx.lineTo(20, y);
+          if (cm > 0) ctx.fillText(`${cm}`, 2, y + 8);
+          const halfY = y + pxCm * 0.5;
+          if (halfY < h) {
+            ctx.moveTo(15, halfY);
+            ctx.lineTo(20, halfY);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
       if (this.style.showAlignmentGuides) {
         ctx.save();
         ctx.strokeStyle = this.style.invertColors

@@ -199,14 +199,15 @@ export function InteractiveTour({
     const selectors = step.targetSelector.split(',').map((s) => s.trim());
     let found: Element | null = null;
     for (const sel of selectors) {
-      const el = document.querySelector(sel);
-      if (el) {
+      const candidates = document.querySelectorAll(sel);
+      for (const el of candidates) {
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
           found = el;
           break;
         }
       }
+      if (found) break;
     }
     setTargetRect(found ? found.getBoundingClientRect() : null);
   }, [open, step.targetSelector]);

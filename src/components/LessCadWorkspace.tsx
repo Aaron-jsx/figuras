@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   ArrowLeft,
   BookOpen,
+  Camera,
   Check,
   ChevronDown,
   Crop,
@@ -81,6 +82,10 @@ import { MeasurementsSheet } from './lesscad/MeasurementsSheet';
 import { PdfExportModal } from './lesscad/PdfExportModal';
 import { ProjectSheet } from './lesscad/ProjectSheet';
 import { SheetContextMenu } from './lesscad/SheetContextMenu';
+
+const LessCadVisionModal = lazy(() =>
+  import('./lesscad/LessCadVisionModal').then((m) => ({ default: m.LessCadVisionModal }))
+);
 
 interface LessCadWorkspaceProps {
   onFullscreenChange?: (isFullscreen: boolean) => void;
@@ -164,6 +169,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const [isInstalledApp, setIsInstalledApp] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [visionOpen, setVisionOpen] = useState(false);
 
   // Modo Calco (Digital Light Table) & Interactive Sheet Selection
   const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
@@ -1639,6 +1645,21 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 <span className="hidden sm:inline">Medir</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setMeasureMenuOpen(false);
+                  setVisionOpen(true);
+                }}
+                title="Buscar ejercicio con la cámara (LessCAD Vision)"
+                aria-label="Buscar con cámara"
+                className="tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl border border-sky-500/35 bg-sky-500/12 px-2 text-xs font-bold text-sky-700 hover:bg-sky-500/20 sm:min-w-[44px] sm:px-2.5"
+              >
+                <Camera className="h-4 w-4 shrink-0" />
+                <span className="hidden lg:inline">Buscar con cámara</span>
+              </button>
+
               {activeExerciseId && (
                 <button
                   type="button"
@@ -2001,6 +2022,31 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           lessCadEngine.zoomToBox(s.bounds, 0.14);
         }}
       />
+
+      {/* Lazy-loaded LessCAD Vision Camera Scanner */}
+      {visionOpen && (
+        <Suspense fallback={null}>
+          <LessCadVisionModal
+            exercises={exercises}
+            onClose={() => setVisionOpen(false)}
+            onOpenSheet={(s) => {
+              setActiveExerciseId(s.id);
+              lessCadEngine.zoomToBox(s.bounds, 0.14);
+              notifyStatus(`${s.code} · ${s.title}`);
+            }}
+            onCalcarSheet={(s) => {
+              setActiveExerciseId(s.id);
+              openCalcoWithBounds(`${s.code} · ${s.title}`, s.bounds, s.id);
+            }}
+            onExportPdfSheet={(s) => {
+              setPdfInitialScope('exercises');
+              setPdfInitialExercises([s.id]);
+              setPdfModalOpen(true);
+            }}
+            onOpenExercises={() => setExercisesOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {/* Modo Calco (Digital Light Table Fullscreen Overlay) */}
       {calcoScene && (

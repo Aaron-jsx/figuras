@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bug,
   Camera,
   CheckCircle2,
+  Crop,
   Eye,
   EyeOff,
   FileDown,
@@ -16,7 +18,9 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   ScanLine,
+  Sparkles,
   SunMedium,
   SwitchCamera,
   X,
@@ -46,8 +50,8 @@ interface LessCadVisionModalProps {
   onFilterByMatch?: (query: string) => void;
 }
 
-const PROC_W = 240;
-const PROC_H = 170;
+const PROC_W = 360;
+const PROC_H = 254;
 
 const STAGE_LABELS: Record<VisionPipelineStage, string> = {
   searching_doc: 'Buscando documento',
@@ -65,7 +69,7 @@ const MODE_OPTIONS: Array<{ id: VisionSearchMode; label: string; desc: string }>
   {
     id: 'auto',
     label: 'Automático',
-    desc: 'Combina el dibujo completo con lectura OCR del título y número de lámina.',
+    desc: 'Combina detección de trazos a lápiz (iluminación normalizada) con lectura OCR.',
   },
   {
     id: 'document',
@@ -80,14 +84,28 @@ const MODE_OPTIONS: Array<{ id: VisionSearchMode; label: string; desc: string }>
   {
     id: 'text',
     label: 'Texto',
-    desc: 'Lee el título o número (ej. LAMINA 28) con OCR local cuando las líneas son tenues.',
+    desc: 'Lee el título o número (ej. LAMINA 32) con OCR local cuando las líneas son tenues.',
   },
   {
     id: 'compare',
     label: 'Comparar',
-    desc: 'Superpone el plano DWG original encima del papel para revisar tu dibujo.',
+    desc: 'Superpone el plano DWG original encima del papel cuando existe una coincidencia.',
   },
 ];
+
+function getMediaContentRect(
+  cw: number,
+  ch: number,
+  mw: number,
+  mh: number,
+  fit: 'contain' | 'cover'
+): { x: number; y: number; w: number; h: number } {
+  if (!mw || !mh) return { x: 0, y: 0, w: cw, h: ch };
+  const scale = fit === 'contain' ? Math.min(cw / mw, ch / mh) : Math.max(cw / mw, ch / mh);
+  const w = mw * scale;
+  const h = mh * scale;
+  return { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
+}
 
 export function LessCadVisionModal({
   exercises,
@@ -101,11 +119,14 @@ export function LessCadVisionModal({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const procCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const diagCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ocrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const grayBufRef = useRef<Uint8Array>(new Uint8Array(PROC_W * PROC_H));
   const streamRef = useRef<MediaStream | null>(null);
   const trackerRef = useRef<VisionTemporalTracker>(new VisionTemporalTracker());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const loadedImageRef = useRef<HTMLImageElement | null>(null);
 
   const [catalog, setCatalog] = useState<VisionCatalogEntry[] | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
@@ -113,7 +134,7 @@ export function LessCadVisionModal({
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
 
-  // Real hardware capabilities (never faked!)
+  // Real hardware capabilities
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [zoomRange, setZoomRange] = useState<{ min: number; max: number; step: number } | null>(
@@ -121,19 +142,39 @@ export function LessCadVisionModal({
   );
   const [zoomVal, setZoomVal] = useState(1);
 
-  // Recognition state & controls
+  // Recognition & Photo Editing controls
   const [mode, setMode] = useState<VisionSearchMode>('auto');
   const [autoScan, setAutoScan] = useState(true);
   const [showHud, setShowHud] = useState(true);
   const [showHelp, setShowHelp] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+
+  // Photo-specific preprocessing controls (genuinely alter algorithm input)
+  const [photoRotation, setPhotoRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [enhancePencil, setEnhancePencil] = useState(true);
+  const [contrastBoost, setContrastBoost] = useState(1.2);
+  const [showProcessed, setShowProcessed] = useState(false);
+  const [cropMode, setCropMode] = useState(false);
+  const [cropRectNorm, setCropRectNorm] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const cropDragRef = useRef<{ active: boolean; x1: number; y1: number }>({
+    active: false,
+    x1: 0,
+    y1: 0,
+  });
+
   const [result, setResult] = useState<VisionFrameResult | null>(null);
   const [ocrTokens, setOcrTokens] = useState<string[]>([]);
   const [ocrRunning, setOcrRunning] = useState(false);
   const [arOpacity, setArOpacity] = useState(0.6);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [frozenPhotoUrl, setFrozenPhotoUrl] = useState<string | null>(null);
+  const [mediaSize, setMediaSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
 
-  // Lazy-load index & release on unmount
   useEffect(() => {
     let cancelled = false;
     loadVisionCatalog()
@@ -177,6 +218,11 @@ export function LessCadVisionModal({
       stopStream();
       setCameraError(null);
       setFrozenPhotoUrl(null);
+      loadedImageRef.current = null;
+      setPhotoRotation(0);
+      setCropRectNorm(null);
+      setCropMode(false);
+      setShowProcessed(false);
       setOcrTokens([]);
       trackerRef.current.reset();
       try {
@@ -212,6 +258,10 @@ export function LessCadVisionModal({
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
+          setMediaSize({
+            w: videoRef.current.videoWidth || 1280,
+            h: videoRef.current.videoHeight || 720,
+          });
           setCameraReady(true);
         }
       } catch {
@@ -251,31 +301,62 @@ export function LessCadVisionModal({
         advanced: [{ zoom: val } as MediaTrackConstraintSet],
       });
     } catch {
-      // Ignore if driver rejects dynamic zoom
+      // Ignore
     }
   };
 
-  // Real-time CV Overlay HUD
+  // Draw HUD mapped strictly into the actual media content rect (never in black letterbox bars!)
   const drawHud = useCallback(
-    (res: VisionFrameResult) => {
+    (res: VisionFrameResult, mw: number, mh: number, fit: 'contain' | 'cover') => {
       const hud = hudCanvasRef.current;
       if (!hud) return;
-      const w = hud.clientWidth || window.innerWidth;
-      const h = hud.clientHeight || window.innerHeight;
-      if (hud.width !== w || hud.height !== h) {
-        hud.width = w;
-        hud.height = h;
+      const cw = hud.clientWidth || window.innerWidth;
+      const ch = hud.clientHeight || window.innerHeight;
+      if (hud.width !== cw || hud.height !== ch) {
+        hud.width = cw;
+        hud.height = ch;
       }
       const ctx = hud.getContext('2d');
       if (!ctx) return;
-      ctx.clearRect(0, 0, w, h);
+      ctx.clearRect(0, 0, cw, ch);
+
+      const rect = getMediaContentRect(cw, ch, mw, mh, fit);
+
+      // Optional illumination-normalized processed image overlay
+      if (showProcessed && res.telemetry.normalizedGray && frozenPhotoUrl) {
+        if (!diagCanvasRef.current) {
+          const dc = document.createElement('canvas');
+          dc.width = PROC_W;
+          dc.height = PROC_H;
+          diagCanvasRef.current = dc;
+        }
+        const dc = diagCanvasRef.current;
+        const dCtx = dc.getContext('2d');
+        if (dCtx) {
+          const imgData = dCtx.createImageData(PROC_W, PROC_H);
+          const ng = res.telemetry.normalizedGray;
+          for (let i = 0, j = 0; i < ng.length; i++, j += 4) {
+            const v = ng[i];
+            imgData.data[j] = v;
+            imgData.data[j + 1] = v;
+            imgData.data[j + 2] = v;
+            imgData.data[j + 3] = 255;
+          }
+          dCtx.putImageData(imgData, 0, 0);
+          ctx.drawImage(dc, rect.x, rect.y, rect.w, rect.h);
+        }
+      }
+
       if (!showHud) return;
+
+      const toX = (nx: number) => rect.x + nx * rect.w;
+      const toY = (ny: number) => rect.y + ny * rect.h;
 
       const { quad, lines, intersections, textRegions, keypoints, figureBox } = res.telemetry;
 
-      // 1. Document Quad & Corners
+      // 1. Document Quad
       if (quad) {
-        const pts = quad.map((p) => ({ x: p.x * w, y: p.y * h }));
+        const pts = quad.map((p) => ({ x: toX(p.x), y: toY(p.y) }));
         ctx.save();
         ctx.strokeStyle =
           res.status === 'confirmed'
@@ -300,7 +381,7 @@ export function LessCadVisionModal({
         }
         ctx.restore();
 
-        // AR Compare Overlay (in Compare mode or when confirmed)
+        // AR Compare Overlay ONLY when confirmed match exists
         if ((mode === 'compare' || res.status === 'confirmed') && res.confirmedEntry) {
           const db = lessCadEngine.getDatabase();
           if (db) {
@@ -347,46 +428,46 @@ export function LessCadVisionModal({
         }
       }
 
-      // 2. Figure ROI highlight in Figure mode
+      // 2. Figure ROI
       if (mode === 'figure' && figureBox) {
         ctx.save();
         ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([6, 4]);
         ctx.strokeRect(
-          figureBox.minX * w,
-          figureBox.minY * h,
-          (figureBox.maxX - figureBox.minX) * w,
-          (figureBox.maxY - figureBox.minY) * h
+          toX(figureBox.minX),
+          toY(figureBox.minY),
+          (figureBox.maxX - figureBox.minX) * rect.w,
+          (figureBox.maxY - figureBox.minY) * rect.h
         );
         ctx.restore();
       }
 
-      // 3. Real Detected Lines (horizontal, vertical, diagonal)
+      // 3. Real Detected Lines (mapped strictly to media rect)
       if (lines.length > 0) {
         ctx.save();
-        ctx.lineWidth = 1.1;
+        ctx.lineWidth = 1.25;
         for (const l of lines) {
           ctx.strokeStyle =
             l.orientation === 'diagonal'
-              ? 'rgba(56, 189, 248, 0.7)'
-              : 'rgba(16, 185, 129, 0.55)';
+              ? 'rgba(56, 189, 248, 0.8)'
+              : 'rgba(16, 185, 129, 0.7)';
           ctx.beginPath();
-          ctx.moveTo(l.x1 * w, l.y1 * h);
-          ctx.lineTo(l.x2 * w, l.y2 * h);
+          ctx.moveTo(toX(l.x1), toY(l.y1));
+          ctx.lineTo(toX(l.x2), toY(l.y2));
           ctx.stroke();
         }
         ctx.restore();
       }
 
-      // 4. Real Geometric Intersections
+      // 4. Real Intersections
       if (intersections.length > 0) {
         ctx.save();
         ctx.strokeStyle = '#F59E0B';
-        ctx.lineWidth = 1.3;
+        ctx.lineWidth = 1.4;
         for (const pt of intersections) {
-          const ix = pt.x * w;
-          const iy = pt.y * h;
+          const ix = toX(pt.x);
+          const iy = toY(pt.y);
           ctx.beginPath();
           ctx.moveTo(ix - 5, iy);
           ctx.lineTo(ix + 5, iy);
@@ -400,30 +481,62 @@ export function LessCadVisionModal({
       // 5. Real Text Regions
       if (textRegions.length > 0) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 3]);
         for (const tr of textRegions) {
-          ctx.strokeRect(tr.x * w, tr.y * h, tr.w * w, tr.h * h);
+          ctx.strokeRect(toX(tr.x), toY(tr.y), tr.w * rect.w, tr.h * rect.h);
         }
         ctx.restore();
       }
 
-      // 6. Real Corner Keypoints
+      // 6. Real Keypoints
       if (keypoints.length > 0) {
         ctx.save();
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
         for (const kp of keypoints) {
-          ctx.fillRect(kp.x * w - 1.5, kp.y * h - 1.5, 3, 3);
+          ctx.fillRect(toX(kp.x) - 1.5, toY(kp.y) - 1.5, 3, 3);
         }
         ctx.restore();
       }
     },
-    [arOpacity, mode, showHud]
+    [arOpacity, frozenPhotoUrl, mode, showHud, showProcessed]
+  );
+
+  // Build rotated / cropped working canvas for static photo edits
+  const buildEditedPhotoCanvas = useCallback(
+    (img: HTMLImageElement, rotDeg: 0 | 90 | 180 | 270): HTMLCanvasElement => {
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      const swap = rotDeg === 90 || rotDeg === 270;
+      const rw = swap ? ih : iw;
+      const rh = swap ? iw : ih;
+
+      if (!workCanvasRef.current) workCanvasRef.current = document.createElement('canvas');
+      const wc = workCanvasRef.current;
+      wc.width = rw;
+      wc.height = rh;
+      const wCtx = wc.getContext('2d');
+      if (wCtx) {
+        wCtx.save();
+        wCtx.translate(rw / 2, rh / 2);
+        wCtx.rotate((rotDeg * Math.PI) / 180);
+        wCtx.drawImage(img, -iw / 2, -ih / 2);
+        wCtx.restore();
+      }
+      return wc;
+    },
+    []
   );
 
   const processSource = useCallback(
-    (source: CanvasImageSource, tokensOverride?: string[]) => {
+    (
+      source: CanvasImageSource,
+      srcW: number,
+      srcH: number,
+      fit: 'contain' | 'cover',
+      tokensOverride?: string[]
+    ) => {
       if (!catalog) return;
       if (!procCanvasRef.current) {
         const c = document.createElement('canvas');
@@ -435,7 +548,22 @@ export function LessCadVisionModal({
       const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
       if (!pCtx) return;
 
-      pCtx.drawImage(source, 0, 0, PROC_W, PROC_H);
+      if (cropRectNorm && cropRectNorm.w > 0.08 && cropRectNorm.h > 0.08) {
+        pCtx.drawImage(
+          source,
+          cropRectNorm.x * srcW,
+          cropRectNorm.y * srcH,
+          cropRectNorm.w * srcW,
+          cropRectNorm.h * srcH,
+          0,
+          0,
+          PROC_W,
+          PROC_H
+        );
+      } else {
+        pCtx.drawImage(source, 0, 0, PROC_W, PROC_H);
+      }
+
       const rgba = pCtx.getImageData(0, 0, PROC_W, PROC_H).data;
       const gray = grayBufRef.current;
       for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
@@ -448,16 +576,17 @@ export function LessCadVisionModal({
         PROC_H,
         catalog,
         tokensOverride ?? ocrTokens,
-        mode
+        mode,
+        { enhancePencil, contrastBoost }
       );
       setResult(res);
-      drawHud(res);
+      drawHud(res, srcW, srcH, fit);
     },
-    [catalog, drawHud, mode, ocrTokens]
+    [catalog, contrastBoost, cropRectNorm, drawHud, enhancePencil, mode, ocrTokens]
   );
 
   const runOcrOnSource = useCallback(
-    async (source: CanvasImageSource) => {
+    async (source: CanvasImageSource, srcW: number, srcH: number, fit: 'contain' | 'cover') => {
       if (ocrRunning) return;
       setOcrRunning(true);
       try {
@@ -474,7 +603,7 @@ export function LessCadVisionModal({
         const ocr = await recognizeSheetText(oCanvas);
         if (ocr.tokens.length > 0) {
           setOcrTokens(ocr.tokens);
-          processSource(source, ocr.tokens);
+          processSource(source, srcW, srcH, fit, ocr.tokens);
         }
       } catch {
         // Non-fatal OCR error
@@ -485,48 +614,76 @@ export function LessCadVisionModal({
     [ocrRunning, processSource]
   );
 
-  // Capture photo from live video & run full multi-pass + OCR
+  // Re-run analysis on loaded photo whenever photo edits (rotation, pencil enhance, contrast, crop, mode) change
+  const reanalyzeLoadedPhoto = useCallback(
+    (rotDeg: 0 | 90 | 180 | 270 = photoRotation, withOcr = false) => {
+      const img = loadedImageRef.current;
+      if (!img) return;
+      const wc = buildEditedPhotoCanvas(img, rotDeg);
+      setFrozenPhotoUrl(wc.toDataURL('image/jpeg', 0.92));
+      setMediaSize({ w: wc.width, h: wc.height });
+      trackerRef.current.reset();
+      processSource(wc, wc.width, wc.height, 'contain');
+      processSource(wc, wc.width, wc.height, 'contain');
+      processSource(wc, wc.width, wc.height, 'contain');
+      if (withOcr) runOcrOnSource(wc, wc.width, wc.height, 'contain');
+    },
+    [buildEditedPhotoCanvas, photoRotation, processSource, runOcrOnSource]
+  );
+
   const handleCapturePhoto = () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
+    const vw = video.videoWidth || 1280;
+    const vh = video.videoHeight || 720;
     const snap = document.createElement('canvas');
-    snap.width = video.videoWidth || 1280;
-    snap.height = video.videoHeight || 720;
+    snap.width = vw;
+    snap.height = vh;
     const sCtx = snap.getContext('2d');
     if (!sCtx) return;
-    sCtx.drawImage(video, 0, 0, snap.width, snap.height);
+    sCtx.drawImage(video, 0, 0, vw, vh);
     const url = snap.toDataURL('image/jpeg', 0.92);
-    setFrozenPhotoUrl(url);
-    trackerRef.current.reset();
-    processSource(snap);
-    processSource(snap);
-    processSource(snap);
-    runOcrOnSource(snap);
+    const img = new Image();
+    img.onload = () => {
+      loadedImageRef.current = img;
+      setPhotoRotation(0);
+      setFrozenPhotoUrl(url);
+      setMediaSize({ w: vw, h: vh });
+      trackerRef.current.reset();
+      processSource(snap, vw, vh, 'contain');
+      processSource(snap, vw, vh, 'contain');
+      processSource(snap, vw, vh, 'contain');
+      runOcrOnSource(snap, vw, vh, 'contain');
+    };
+    img.src = url;
   };
 
-  // Manual single-frame scan
   const handleManualScan = () => {
+    if (frozenPhotoUrl) {
+      reanalyzeLoadedPhoto(photoRotation, true);
+      return;
+    }
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
-    processSource(video);
+    const vw = video.videoWidth || 1280;
+    const vh = video.videoHeight || 720;
+    processSource(video, vw, vh, 'cover');
     if (mode === 'text' || mode === 'auto') {
-      runOcrOnSource(video);
+      runOcrOnSource(video, vw, vh, 'cover');
     }
   };
 
-  // Adaptive ~5Hz loop when autoScan is active
   useEffect(() => {
     if (!cameraReady || !catalog || frozenPhotoUrl || !autoScan) return;
     const timer = window.setInterval(() => {
       const video = videoRef.current;
       if (video && video.readyState >= 2) {
-        processSource(video);
+        processSource(video, video.videoWidth || 1280, video.videoHeight || 720, 'cover');
       }
     }, 190);
     return () => window.clearInterval(timer);
   }, [autoScan, cameraReady, catalog, frozenPhotoUrl, processSource]);
 
-  // Lazy DWG thumbnails for candidates
   useEffect(() => {
     if (!result || result.candidates.length === 0) return;
     const db = lessCadEngine.getDatabase();
@@ -553,14 +710,19 @@ export function LessCadVisionModal({
 
   const handlePhotoUpload = (file: File) => {
     const url = URL.createObjectURL(file);
-    setFrozenPhotoUrl(url);
-    trackerRef.current.reset();
     const img = new Image();
     img.onload = () => {
-      processSource(img);
-      processSource(img);
-      processSource(img);
-      runOcrOnSource(img);
+      loadedImageRef.current = img;
+      setPhotoRotation(0);
+      setCropRectNorm(null);
+      setCropMode(false);
+      setFrozenPhotoUrl(url);
+      setMediaSize({ w: img.naturalWidth, h: img.naturalHeight });
+      trackerRef.current.reset();
+      processSource(img, img.naturalWidth, img.naturalHeight, 'contain');
+      processSource(img, img.naturalWidth, img.naturalHeight, 'contain');
+      processSource(img, img.naturalWidth, img.naturalHeight, 'contain');
+      runOcrOnSource(img, img.naturalWidth, img.naturalHeight, 'contain');
     };
     img.src = url;
   };
@@ -589,7 +751,7 @@ export function LessCadVisionModal({
         />
 
         {/* Top Technical Viewfinder Bar */}
-        <header className="relative z-20 flex items-center justify-between border-b border-white/10 bg-black/70 px-3.5 py-2.5 backdrop-blur-md">
+        <header className="relative z-20 flex items-center justify-between border-b border-white/10 bg-black/75 px-3.5 py-2.5 backdrop-blur-md">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5">
               <ScanLine className="h-4 w-4 text-amber-400" />
@@ -637,6 +799,16 @@ export function LessCadVisionModal({
             )}
             <button
               type="button"
+              onClick={() => setShowDiagnostics((v) => !v)}
+              title="Diagnóstico visual de reconocimiento"
+              className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+                showDiagnostics ? 'bg-sky-500 text-black' : 'bg-white/10 hover:bg-white/20'
+              }`}
+            >
+              <Bug className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setShowHud((v) => !v)}
               title="Mostrar/ocultar detecciones geométricas"
               className={`flex h-9 w-9 items-center justify-center rounded-xl ${
@@ -664,8 +836,36 @@ export function LessCadVisionModal({
           </div>
         </header>
 
-        {/* Full-Bleed Camera Viewport + Real-Time CV HUD */}
-        <div className="relative flex-1 overflow-hidden bg-[#07090D]">
+        {/* Full-Bleed Camera / Photo Viewport + Accurate Letterbox-Aware HUD */}
+        <div
+          className="relative flex-1 overflow-hidden bg-[#07090D]"
+          onPointerDown={(e) => {
+            if (!cropMode || !hudCanvasRef.current) return;
+            const r = hudCanvasRef.current.getBoundingClientRect();
+            cropDragRef.current = {
+              active: true,
+              x1: e.clientX - r.left,
+              y1: e.clientY - r.top,
+            };
+          }}
+          onPointerUp={(e) => {
+            if (!cropMode || !cropDragRef.current.active || !hudCanvasRef.current) return;
+            cropDragRef.current.active = false;
+            const r = hudCanvasRef.current.getBoundingClientRect();
+            const x2 = e.clientX - r.left;
+            const y2 = e.clientY - r.top;
+            const mediaRect = getMediaContentRect(r.width, r.height, mediaSize.w, mediaSize.h, 'contain');
+            const nx1 = Math.max(0, Math.min(1, (Math.min(cropDragRef.current.x1, x2) - mediaRect.x) / mediaRect.w));
+            const ny1 = Math.max(0, Math.min(1, (Math.min(cropDragRef.current.y1, y2) - mediaRect.y) / mediaRect.h));
+            const nx2 = Math.max(0, Math.min(1, (Math.max(cropDragRef.current.x1, x2) - mediaRect.x) / mediaRect.w));
+            const ny2 = Math.max(0, Math.min(1, (Math.max(cropDragRef.current.y1, y2) - mediaRect.y) / mediaRect.h));
+            if (nx2 - nx1 > 0.1 && ny2 - ny1 > 0.1) {
+              setCropRectNorm({ x: nx1, y: ny1, w: nx2 - nx1, h: ny2 - ny1 });
+              setCropMode(false);
+              window.setTimeout(() => reanalyzeLoadedPhoto(photoRotation, true), 40);
+            }
+          }}
+        >
           {frozenPhotoUrl ? (
             <img
               src={frozenPhotoUrl}
@@ -686,36 +886,179 @@ export function LessCadVisionModal({
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
 
-          {/* Subtle Technical Telemetry Readout (Top Left) */}
+          {/* Telemetry Badge */}
           {result && showHud && (
             <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap gap-1.5 font-mono text-[10px]">
-              <span className="rounded bg-black/70 px-2 py-0.5 text-emerald-300">
+              <span className="rounded bg-black/75 px-2 py-0.5 text-emerald-300">
                 Lín: {result.telemetry.lines.length}
               </span>
-              <span className="rounded bg-black/70 px-2 py-0.5 text-amber-300">
+              <span className="rounded bg-black/75 px-2 py-0.5 text-amber-300">
                 Int: {result.telemetry.intersections.length}
               </span>
-              <span className="rounded bg-black/70 px-2 py-0.5 text-sky-300">
+              <span className="rounded bg-black/75 px-2 py-0.5 text-sky-300">
                 Txt: {result.telemetry.textRegions.length}
+              </span>
+              <span className="rounded bg-black/75 px-2 py-0.5 text-white/75">
+                Nit: {result.telemetry.sharpness}
               </span>
             </div>
           )}
 
-          {/* Contextual Personalized Guidance Pill */}
+          {/* Photo-Specific Preprocessing Toolbar when a photo is loaded */}
+          {frozenPhotoUrl && (
+            <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-1 rounded-2xl border border-white/15 bg-black/80 p-1 backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = ((photoRotation + 90) % 360) as 0 | 90 | 180 | 270;
+                  setPhotoRotation(next);
+                  reanalyzeLoadedPhoto(next, true);
+                }}
+                title="Girar fotografía 90°"
+                className="flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold hover:bg-white/15"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                <span>{photoRotation}°</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEnhancePencil((v) => !v);
+                  window.setTimeout(() => reanalyzeLoadedPhoto(photoRotation, false), 20);
+                }}
+                title="Normalizar iluminación y reforzar lápiz"
+                className={`flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold ${
+                  enhancePencil ? 'bg-amber-500 text-black' : 'hover:bg-white/15'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Lápiz</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = contrastBoost >= 1.7 ? 1.0 : contrastBoost + 0.35;
+                  setContrastBoost(Number(next.toFixed(2)));
+                  window.setTimeout(() => reanalyzeLoadedPhoto(photoRotation, false), 20);
+                }}
+                title="Ajustar contraste del trazo"
+                className="flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold hover:bg-white/15"
+              >
+                <span>×{contrastBoost.toFixed(1)}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowProcessed((v) => !v)}
+                title="Ver imagen procesada (iluminación normalizada)"
+                className={`flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold ${
+                  showProcessed ? 'bg-sky-500 text-black' : 'hover:bg-white/15'
+                }`}
+              >
+                <span>Proc.</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (cropRectNorm) {
+                    setCropRectNorm(null);
+                    window.setTimeout(() => reanalyzeLoadedPhoto(photoRotation, true), 20);
+                  } else {
+                    setCropMode((v) => !v);
+                  }
+                }}
+                title="Recortar región del ejercicio"
+                className={`flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold ${
+                  cropMode || cropRectNorm ? 'bg-blue-600 text-white' : 'hover:bg-white/15'
+                }`}
+              >
+                <Crop className="h-3.5 w-3.5" />
+                <span>{cropRectNorm ? 'Quitar' : 'Recortar'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => reanalyzeLoadedPhoto(photoRotation, true)}
+                title="Volver a analizar"
+                className="flex h-8 items-center gap-1 rounded-xl bg-white/15 px-2 text-[11px] font-bold hover:bg-white/25"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {cropMode && (
+            <div className="pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-full bg-blue-600 px-3.5 py-1 text-xs font-bold shadow-lg">
+              Arrastra un rectángulo sobre el ejercicio que quieres analizar
+            </div>
+          )}
+
+          {/* Contextual Guidance Pill */}
           {result && !result.confirmedEntry && (
             <div className="pointer-events-none absolute inset-x-4 bottom-3 flex justify-center">
-              <div className="rounded-full border border-white/15 bg-black/80 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-md">
+              <div className="rounded-full border border-white/15 bg-black/85 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-md">
                 {result.message}
               </div>
             </div>
           )}
 
-          {/* Hardware Zoom Slider (only when device supports optical/digital camera zoom) */}
+          {/* Visual CV Diagnostic Drawer */}
+          {showDiagnostics && result && (
+            <div className="absolute inset-y-0 right-0 z-30 w-72 overflow-y-auto border-l border-white/15 bg-zinc-950/95 p-3 text-[11px] backdrop-blur-md">
+              <div className="flex items-center justify-between pb-2">
+                <span className="font-bold uppercase tracking-wider text-sky-300">
+                  Diagnóstico CV
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowDiagnostics(false)}
+                  className="rounded p-1 hover:bg-white/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1.5 font-mono text-[10px] text-white/80">
+                <p>Etapa: {STAGE_LABELS[result.stage]}</p>
+                <p>Estado: {result.status}</p>
+                <p>Tiempo: {result.processTimeMs} ms</p>
+                <p>
+                  Líneas: {result.telemetry.lines.length} (H:
+                  {result.telemetry.lines.filter((l) => l.orientation === 'horizontal').length}, V:
+                  {result.telemetry.lines.filter((l) => l.orientation === 'vertical').length}, D:
+                  {result.telemetry.lines.filter((l) => l.orientation === 'diagonal').length})
+                </p>
+                <p>Intersecciones: {result.telemetry.intersections.length}</p>
+                <p>Keypoints: {result.telemetry.keypoints.length}</p>
+                <p>Regiones texto: {result.telemetry.textRegions.length}</p>
+                <p>OCR: {ocrTokens.length > 0 ? ocrTokens.slice(0, 8).join(', ') : '(sin texto)'}</p>
+                {result.rejectionReason && (
+                  <p className="rounded bg-rose-500/20 p-1.5 text-rose-300">
+                    Razón: {result.rejectionReason}
+                  </p>
+                )}
+              </div>
+              {result.candidates.length > 0 && (
+                <div className="mt-3 space-y-1.5 border-t border-white/10 pt-2">
+                  <p className="font-bold text-white/70">Candidatos evaluados:</p>
+                  {result.candidates.map((c) => (
+                    <div
+                      key={c.entry.id}
+                      className="rounded-lg border border-white/10 bg-white/5 p-1.5 font-mono text-[10px]"
+                    >
+                      <p className="font-bold text-amber-300">{c.entry.code}</p>
+                      <p className="truncate text-white/75">{c.entry.title}</p>
+                      <p className="text-white/55">
+                        vis={c.visualScore.toFixed(2)} topo={c.topologyScore.toFixed(2)} txt=
+                        {c.textScore.toFixed(2)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {zoomRange && !frozenPhotoUrl && (
             <div className="absolute right-3 top-1/2 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl border border-white/15 bg-black/70 px-2 py-3 backdrop-blur-md">
-              <span className="font-mono text-[9px] text-white/70">
-                {zoomVal.toFixed(1)}×
-              </span>
+              <span className="font-mono text-[9px] text-white/70">{zoomVal.toFixed(1)}×</span>
               <input
                 type="range"
                 min={zoomRange.min}
@@ -752,7 +1095,6 @@ export function LessCadVisionModal({
             </div>
           )}
 
-          {/* Instructions Overlay */}
           {showHelp && (
             <div
               onClick={() => setShowHelp(false)}
@@ -764,11 +1106,12 @@ export function LessCadVisionModal({
               >
                 <h3 className="font-bold text-amber-300">Cómo usar LessCAD Vision</h3>
                 <ul className="mt-2 space-y-1.5 text-white/80">
-                  <li>• <strong>Automático:</strong> combina geometría y texto OCR.</li>
+                  <li>• <strong>Automático:</strong> combina trazos a lápiz con lectura OCR.</li>
                   <li>• <strong>Documento:</strong> encuadra las 4 esquinas de la lámina.</li>
                   <li>• <strong>Figura:</strong> apunta solo a una construcción sin bordes.</li>
-                  <li>• <strong>Texto:</strong> lee el título y número de lámina con OCR local.</li>
+                  <li>• <strong>Texto:</strong> lee el título o número de lámina con OCR local.</li>
                   <li>• <strong>Comparar:</strong> proyecta el DWG real encima del papel.</li>
+                  <li>• Si subes una foto vertical, usa <strong>Girar 90°</strong> arriba para alinearla.</li>
                 </ul>
                 <button
                   type="button"
@@ -784,7 +1127,6 @@ export function LessCadVisionModal({
 
         {/* Mode Selector + Shutter / Result Panel */}
         <div className="relative z-20 border-t border-white/12 bg-zinc-950 p-3 pb-[max(14px,env(safe-area-inset-bottom))]">
-          {/* 5 Modes + Active Mode Explanation */}
           <div className="mb-2.5 space-y-1.5">
             <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
               {MODE_OPTIONS.map((m) => (
@@ -795,13 +1137,7 @@ export function LessCadVisionModal({
                     setMode(m.id);
                     trackerRef.current.reset();
                     if (frozenPhotoUrl) {
-                      const img = new Image();
-                      img.onload = () => {
-                        processSource(img);
-                        processSource(img);
-                        processSource(img);
-                      };
-                      img.src = frozenPhotoUrl;
+                      window.setTimeout(() => reanalyzeLoadedPhoto(photoRotation, m.id === 'text'), 20);
                     }
                   }}
                   className={`shrink-0 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
@@ -980,7 +1316,6 @@ export function LessCadVisionModal({
               </div>
             </div>
           ) : (
-            /* Camera Shutter & Controls Bar */
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -998,7 +1333,7 @@ export function LessCadVisionModal({
                   className="flex h-12 items-center gap-2 rounded-full bg-amber-500 px-5 text-xs font-bold text-black"
                 >
                   <RefreshCw className="h-4 w-4" />
-                  <span>Repetir escaneo</span>
+                  <span>Nueva foto / Cámara</span>
                 </button>
               ) : (
                 <button

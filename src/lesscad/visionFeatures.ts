@@ -5,16 +5,11 @@ export const EDGE_GRID_ROWS = 6;
 export const EDGE_ANGLE_BINS = 8;
 export const DENSITY_COLS = 12;
 export const DENSITY_ROWS = 8;
+export const TOPOLOGY_DIMS = 8;
 
 export interface Point2D {
   x: number;
   y: number;
-}
-
-export interface VisionDescriptor {
-  edgeGrid: Float32Array; // 384 dims
-  densityGrid: Float32Array; // 96 dims
-  sharpness: number;
 }
 
 export interface DetectedLineSegment {
@@ -32,6 +27,13 @@ export interface DetectedTextRegion {
   h: number;
 }
 
+export interface VisionDescriptor {
+  edgeGrid: Float32Array; // 384 dims
+  densityGrid: Float32Array; // 96 dims
+  topology: Float32Array; // 8 dims
+  sharpness: number;
+}
+
 export interface VisionOverlayTelemetry {
   quad: [Point2D, Point2D, Point2D, Point2D] | null;
   quadConfidence: number;
@@ -43,11 +45,93 @@ export interface VisionOverlayTelemetry {
   sharpness: number;
   isBlurry: boolean;
   isLowLight: boolean;
+  normalizedGray?: Uint8Array;
 }
 
 /**
- * Computes 3x3 homography mapping dst (0..dw, 0..dh) -> src quad (tl, tr, br, bl)
- * using Direct Linear Transform (8x8 Gaussian elimination).
+ * Fast separable 2-pass box blur + divisive paper illumination normalization.
+ * Eliminates shadows, uneven desk lighting, and warm paper tint while boosting
+ * faint pencil strokes without clipping bright areas.
+ */
+export function normalizePaperIllumination(
+  gray: Uint8Array,
+  w: number,
+  h: number,
+  enhancePencil = true,
+  contrastBoost = 1.0
+): Uint8Array {
+  const n = w * h;
+  const horiz = new Float32Array(n);
+  const bg = new Float32Array(n);
+  const r = Math.max(6, Math.min(14, Math.floor(Math.min(w, h) * 0.05)));
+
+  // Pass 1: horizontal sliding sum
+  for (let y = 0; y < h; y++) {
+    const ro = y * w;
+    let sum = 0;
+    let count = 0;
+    for (let x = 0; x < Math.min(w, r); x++) {
+      sum += gray[ro + x];
+      count++;
+    }
+    for (let x = 0; x < w; x++) {
+      const addIdx = x + r;
+      if (addIdx < w) {
+        sum += gray[ro + addIdx];
+        count++;
+      }
+      const remIdx = x - r - 1;
+      if (remIdx >= 0) {
+        sum -= gray[ro + remIdx];
+        count--;
+      }
+      horiz[ro + x] = sum / Math.max(1, count);
+    }
+  }
+
+  // Pass 2: vertical sliding sum
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    let count = 0;
+    for (let y = 0; y < Math.min(h, r); y++) {
+      sum += horiz[y * w + x];
+      count++;
+    }
+    for (let y = 0; y < h; y++) {
+      const addY = y + r;
+      if (addY < h) {
+        sum += horiz[addY * w + x];
+        count++;
+      }
+      const remY = y - r - 1;
+      if (remY >= 0) {
+        sum -= horiz[remY * w + x];
+        count--;
+      }
+      bg[y * w + x] = sum / Math.max(1, count);
+    }
+  }
+
+  const out = new Uint8Array(n);
+  const gain = (enhancePencil ? 1.85 : 1.15) * contrastBoost;
+
+  for (let i = 0; i < n; i++) {
+    const localBg = Math.max(36, bg[i]);
+    // Ratio <= 1.0 where pencil stroke is darker than local paper
+    const ratio = gray[i] / localBg;
+    if (ratio >= 0.97) {
+      out[i] = 255;
+    } else {
+      const darkness = (1 - ratio) * gain;
+      const val = Math.max(0, Math.min(255, Math.round(255 * (1 - darkness))));
+      out[i] = val;
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes 3x3 homography mapping dst (0..dw, 0..dh) -> src quad (tl, tr, br, bl).
  */
 export function solveHomography(
   dst: [Point2D, Point2D, Point2D, Point2D],
@@ -67,7 +151,6 @@ export function solveHomography(
     b.push(v);
   }
 
-  // Gaussian elimination with partial pivoting
   const n = 8;
   for (let col = 0; col < n; col++) {
     let pivotRow = col;
@@ -109,9 +192,6 @@ export function applyHomography(H: Float64Array, x: number, y: number): Point2D 
   };
 }
 
-/**
- * Inverse-warps a grayscale buffer using homography H (dst -> src) into a canonical rectified sheet.
- */
 export function warpGrayscaleRectified(
   srcGray: Uint8Array,
   srcW: number,
@@ -132,7 +212,6 @@ export function warpGrayscaleRectified(
   );
 
   if (!H) {
-    // Fallback nearest-center crop
     for (let y = 0; y < dstH; y++) {
       const sy = Math.min(srcH - 1, Math.floor((y / dstH) * srcH));
       for (let x = 0; x < dstW; x++) {
@@ -157,15 +236,11 @@ export function warpGrayscaleRectified(
       const fx = sx - x0;
       const fy = sy - y0;
       const idx = y0 * srcW + x0;
-      const v00 = srcGray[idx];
-      const v10 = srcGray[idx + 1];
-      const v01 = srcGray[idx + srcW];
-      const v11 = srcGray[idx + srcW + 1];
       dst[y * dstW + x] = Math.round(
-        v00 * (1 - fx) * (1 - fy) +
-          v10 * fx * (1 - fy) +
-          v01 * (1 - fx) * fy +
-          v11 * fx * fy
+        srcGray[idx] * (1 - fx) * (1 - fy) +
+          srcGray[idx + 1] * fx * (1 - fy) +
+          srcGray[idx + srcW] * (1 - fx) * fy +
+          srcGray[idx + srcW + 1] * fx * fy
       );
     }
   }
@@ -173,46 +248,192 @@ export function warpGrayscaleRectified(
 }
 
 /**
- * Extracts real document quad (bright paper region) + real gradient corner keypoints
- * from a downsampled grayscale camera frame.
+ * Directional edge-chaining Line Segment Detector (LSD-style) on normalized gray image.
+ * Detects horizontal, vertical, and arbitrary-angle diagonal pencil lines.
+ */
+export function detectPencilLineSegments(
+  normGray: Uint8Array,
+  w: number,
+  h: number
+): DetectedLineSegment[] {
+  const n = w * h;
+  const isStroke = new Uint8Array(n);
+  const dirBin = new Uint8Array(n);
+
+  // Mark dark pencil stroke pixels & compute local gradient orientation
+  for (let y = 2; y < h - 2; y++) {
+    const ro = y * w;
+    for (let x = 2; x < w - 2; x++) {
+      const idx = ro + x;
+      if (normGray[idx] < 215) {
+        isStroke[idx] = 1;
+        const gx = normGray[idx + 1] - normGray[idx - 1];
+        const gy = normGray[idx + w] - normGray[idx - w];
+        // Tangent along line is perpendicular to gradient
+        let tang = Math.atan2(gx, -gy);
+        if (tang < 0) tang += Math.PI;
+        dirBin[idx] = Math.min(7, Math.floor((tang / Math.PI) * 8));
+      }
+    }
+  }
+
+  const visited = new Uint8Array(n);
+  const lines: DetectedLineSegment[] = [];
+  const minLenPx = Math.max(12, Math.min(w, h) * 0.065);
+
+  // Connected component chaining for collinear stroke pixels
+  const stackX = new Int16Array(1024);
+  const stackY = new Int16Array(1024);
+
+  for (let sy = 4; sy < h - 4; sy += 2) {
+    for (let sx = 4; sx < w - 4; sx += 2) {
+      const sIdx = sy * w + sx;
+      if (!isStroke[sIdx] || visited[sIdx]) continue;
+
+      const targetBin = dirBin[sIdx];
+      let top = 0;
+      stackX[top] = sx;
+      stackY[top] = sy;
+      top++;
+      visited[sIdx] = 1;
+
+      let count = 0;
+      let sumX = 0,
+        sumY = 0,
+        sumXX = 0,
+        sumYY = 0,
+        sumXY = 0;
+      let minX = sx,
+        maxX = sx,
+        minY = sy,
+        maxY = sy;
+
+      while (top > 0 && count < 600) {
+        top--;
+        const cx = stackX[top];
+        const cy = stackY[top];
+        count++;
+        sumX += cx;
+        sumY += cy;
+        sumXX += cx * cx;
+        sumYY += cy * cy;
+        sumXY += cx * cy;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 2 || nx >= w - 2 || ny < 2 || ny >= h - 2) continue;
+            const nIdx = ny * w + nx;
+            if (!isStroke[nIdx] || visited[nIdx]) continue;
+            const diff = Math.abs(dirBin[nIdx] - targetBin);
+            if (diff <= 1 || diff >= 7) {
+              visited[nIdx] = 1;
+              if (top < 1020) {
+                stackX[top] = nx;
+                stackY[top] = ny;
+                top++;
+              }
+            }
+          }
+        }
+      }
+
+      if (count < 8) continue;
+      const span = Math.hypot(maxX - minX, maxY - minY);
+      if (span < minLenPx) continue;
+
+      // PCA principal axis for clean endpoint projection
+      const mx = sumX / count;
+      const my = sumY / count;
+      const cxx = sumXX / count - mx * mx;
+      const cyy = sumYY / count - my * my;
+      const cxy = sumXY / count - mx * my;
+      const theta = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+      const ux = Math.cos(theta);
+      const uy = Math.sin(theta);
+
+      // Linearity check (eigenvalue ratio)
+      const trace = cxx + cyy;
+      const det = cxx * cyy - cxy * cxy;
+      const disc = Math.sqrt(Math.max(0, trace * trace - 4 * det));
+      const l1 = (trace + disc) / 2;
+      const l2 = Math.max(0.01, (trace - disc) / 2);
+      if (l1 / l2 < 6) continue;
+
+      const halfLen = span * 0.5;
+      const x1 = (mx - ux * halfLen) / w;
+      const y1 = (my - uy * halfLen) / h;
+      const x2 = (mx + ux * halfLen) / w;
+      const y2 = (my + uy * halfLen) / h;
+
+      const absAng = Math.abs(Math.atan2(uy, ux));
+      const orientation: DetectedLineSegment['orientation'] =
+        absAng < 0.18 || absAng > Math.PI - 0.18
+          ? 'horizontal'
+          : Math.abs(absAng - Math.PI / 2) < 0.18
+          ? 'vertical'
+          : 'diagonal';
+
+      lines.push({
+        x1: Math.max(0, Math.min(1, x1)),
+        y1: Math.max(0, Math.min(1, y1)),
+        x2: Math.max(0, Math.min(1, x2)),
+        y2: Math.max(0, Math.min(1, y2)),
+        orientation,
+      });
+
+      if (lines.length >= 90) return lines;
+    }
+  }
+
+  return lines;
+}
+
+/**
+ * Extracts real document quad, illumination-normalized pencil lines, intersections,
+ * text regions, and keypoints from a camera or photo frame.
  */
 export function analyzeCameraFrame(
   gray: Uint8Array,
   w: number,
-  h: number
+  h: number,
+  enhancePencil = true,
+  contrastBoost = 1.0
 ): VisionOverlayTelemetry {
   let sumLuma = 0;
   for (let i = 0; i < gray.length; i += 4) sumLuma += gray[i];
   const meanLuma = sumLuma / (gray.length / 4);
-  const isLowLight = meanLuma < 52;
+  const isLowLight = meanLuma < 44;
 
-  // Threshold for bright paper sheet relative to frame brightness
-  const paperThresh = Math.max(70, Math.min(200, meanLuma * 0.92 + 12));
+  // Illumination normalization makes faint pencil lines pop across shadows
+  const normGray = normalizePaperIllumination(gray, w, h, enhancePencil, contrastBoost);
 
-  // Find bounding extremes of the largest bright paper region using 4-corner projections
-  // (x+y min = TL, x-y max = TR, x+y max = BR, x-y min = BL)
+  // Paper quad detection on raw luma
+  const paperThresh = Math.max(65, Math.min(200, meanLuma * 0.88 + 10));
   let minSum = Infinity,
     maxSum = -Infinity,
     minDiff = Infinity,
     maxDiff = -Infinity;
-  let tl: Point2D = { x: w * 0.08, y: h * 0.1 };
-  let tr: Point2D = { x: w * 0.92, y: h * 0.1 };
-  let br: Point2D = { x: w * 0.92, y: h * 0.9 };
-  let bl: Point2D = { x: w * 0.08, y: h * 0.9 };
+  let tl: Point2D = { x: 0, y: 0 };
+  let tr: Point2D = { x: w - 1, y: 0 };
+  let br: Point2D = { x: w - 1, y: h - 1 };
+  let bl: Point2D = { x: 0, y: h - 1 };
   let paperPixels = 0;
 
-  const marginX = Math.floor(w * 0.03);
-  const marginY = Math.floor(h * 0.03);
+  const marginX = Math.floor(w * 0.02);
+  const marginY = Math.floor(h * 0.02);
 
   for (let y = marginY; y < h - marginY; y += 2) {
-    const rowOffset = y * w;
+    const ro = y * w;
     for (let x = marginX; x < w - marginX; x += 2) {
-      if (gray[rowOffset + x] >= paperThresh) {
-        // Require 3x3 local support to ignore specular noise dots
-        if (
-          gray[rowOffset + x - 2] >= paperThresh &&
-          gray[rowOffset + x + 2] >= paperThresh
-        ) {
+      if (gray[ro + x] >= paperThresh) {
+        if (gray[ro + x - 2] >= paperThresh && gray[ro + x + 2] >= paperThresh) {
           paperPixels++;
           const s = x + y;
           const d = x - y;
@@ -241,10 +462,7 @@ export function analyzeCameraFrame(
   const paperRatio = paperPixels / Math.max(1, totalSampled);
   const quadW = Math.hypot(tr.x - tl.x, tr.y - tl.y);
   const quadH = Math.hypot(bl.x - tl.x, bl.y - tl.y);
-  const quadValid =
-    paperRatio > 0.14 &&
-    quadW > w * 0.25 &&
-    quadH > h * 0.2;
+  const quadValid = paperRatio > 0.14 && quadW > w * 0.25 && quadH > h * 0.2;
 
   const quad: [Point2D, Point2D, Point2D, Point2D] | null = quadValid
     ? [
@@ -255,27 +473,27 @@ export function analyzeCameraFrame(
       ]
     : null;
 
-  // Real gradient corner / intersection keypoints + Laplacian sharpness
-  const candidates: Array<{ x: number; y: number; score: number }> = [];
+  // Sharpness on raw gray + corner keypoints on normalized gray
   let lapSum = 0;
   let lapCount = 0;
+  const candidates: Array<{ x: number; y: number; score: number }> = [];
 
   for (let y = 4; y < h - 4; y += 3) {
     const ro = y * w;
     for (let x = 4; x < w - 4; x += 3) {
       const c = gray[ro + x];
-      const lap = Math.abs(
+      lapSum += Math.abs(
         4 * c - gray[ro + x - 1] - gray[ro + x + 1] - gray[ro - w + x] - gray[ro + w + x]
       );
-      lapSum += lap;
       lapCount++;
 
-      // Simple real cornerness: strong horizontal AND vertical gradient
-      const gx = Math.abs(gray[ro + x + 2] - gray[ro + x - 2]);
-      const gy = Math.abs(gray[ro + 2 * w + x] - gray[ro - 2 * w + x]);
-      const cornerScore = Math.min(gx, gy);
-      if (cornerScore > 26) {
-        candidates.push({ x: x / w, y: y / h, score: cornerScore });
+      if (normGray[ro + x] < 210) {
+        const gx = Math.abs(normGray[ro + x + 2] - normGray[ro + x - 2]);
+        const gy = Math.abs(normGray[ro + 2 * w + x] - normGray[ro - 2 * w + x]);
+        const cornerScore = Math.min(gx, gy);
+        if (cornerScore > 20) {
+          candidates.push({ x: x / w, y: y / h, score: cornerScore });
+        }
       }
     }
   }
@@ -283,106 +501,23 @@ export function analyzeCameraFrame(
   candidates.sort((a, b) => b.score - a.score);
   const keypoints: Point2D[] = [];
   for (const c of candidates) {
-    if (keypoints.length >= 36) break;
-    // Non-maximum suppression spacing
-    const tooClose = keypoints.some(
-      (k) => Math.hypot(k.x - c.x, k.y - c.y) < 0.045
-    );
-    if (!tooClose) keypoints.push({ x: c.x, y: c.y });
+    if (keypoints.length >= 42) break;
+    if (!keypoints.some((k) => Math.hypot(k.x - c.x, k.y - c.y) < 0.04)) {
+      keypoints.push({ x: c.x, y: c.y });
+    }
   }
 
   const sharpness = Math.round((lapSum / Math.max(1, lapCount)) * 10) / 10;
 
-  // Real Line Segment Detection (horizontal, vertical & 45-deg diagonal runs)
-  const lines: DetectedLineSegment[] = [];
-  const edgeRowThresh = 26;
+  // Real LSD-style line detection on illumination-normalized image
+  const lines = detectPencilLineSegments(normGray, w, h);
 
-  // Horizontal runs
-  for (let y = 6; y < h - 6; y += 3) {
-    const ro = y * w;
-    let runStart = -1;
-    for (let x = 6; x < w - 6; x++) {
-      const gy = Math.abs(gray[ro + w + x] - gray[ro - w + x]);
-      if (gy > edgeRowThresh) {
-        if (runStart < 0) runStart = x;
-      } else {
-        if (runStart >= 0 && x - runStart >= 16) {
-          lines.push({
-            x1: runStart / w,
-            y1: y / h,
-            x2: x / w,
-            y2: y / h,
-            orientation: 'horizontal',
-          });
-        }
-        runStart = -1;
-      }
-    }
-  }
-
-  // Vertical runs
-  for (let x = 6; x < w - 6; x += 3) {
-    let runStart = -1;
-    for (let y = 6; y < h - 6; y++) {
-      const ro = y * w;
-      const gx = Math.abs(gray[ro + x + 1] - gray[ro + x - 1]);
-      if (gx > edgeRowThresh) {
-        if (runStart < 0) runStart = y;
-      } else {
-        if (runStart >= 0 && y - runStart >= 14) {
-          lines.push({
-            x1: x / w,
-            y1: runStart / h,
-            x2: x / w,
-            y2: y / h,
-            orientation: 'vertical',
-          });
-        }
-        runStart = -1;
-      }
-    }
-  }
-
-  // Diagonal runs (connecting strong nearby non-axis-aligned keypoints)
-  for (let i = 0; i < keypoints.length && lines.length < 75; i++) {
-    for (let j = i + 1; j < keypoints.length && lines.length < 75; j++) {
-      const a = keypoints[i];
-      const b = keypoints[j];
-      const dx = (b.x - a.x) * w;
-      const dy = (b.y - a.y) * h;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 18 || dist > 110) continue;
-      const ang = Math.abs(Math.atan2(dy, dx));
-      if (ang > 0.22 && ang < Math.PI / 2 - 0.22) {
-        // Verify midpoint has real edge support in frame
-        const mx = Math.round(((a.x + b.x) * 0.5) * w);
-        const my = Math.round(((a.y + b.y) * 0.5) * h);
-        const mIdx = my * w + mx;
-        if (mIdx > w && mIdx < gray.length - w) {
-          const mg =
-            Math.abs(gray[mIdx + 1] - gray[mIdx - 1]) +
-            Math.abs(gray[mIdx + w] - gray[mIdx - w]);
-          if (mg > 28) {
-            lines.push({
-              x1: a.x,
-              y1: a.y,
-              x2: b.x,
-              y2: b.y,
-              orientation: 'diagonal',
-            });
-          }
-        }
-      }
-    }
-  }
-
-  // Real Geometric Intersections between detected line segments
+  // Real intersections between detected lines
   const intersections: Point2D[] = [];
-  const clippedLines = lines.slice(0, 64);
-  for (let i = 0; i < clippedLines.length && intersections.length < 32; i++) {
-    const l1 = clippedLines[i];
-    for (let j = i + 1; j < clippedLines.length && intersections.length < 32; j++) {
-      const l2 = clippedLines[j];
+  for (let i = 0; i < lines.length && intersections.length < 36; i++) {
+    const l1 = lines[i];
+    for (let j = i + 1; j < lines.length && intersections.length < 36; j++) {
+      const l2 = lines[j];
       if (l1.orientation === l2.orientation && l1.orientation !== 'diagonal') continue;
       const denom =
         (l1.x1 - l1.x2) * (l2.y1 - l2.y2) - (l1.y1 - l1.y2) * (l2.x1 - l2.x2);
@@ -391,33 +526,38 @@ export function analyzeCameraFrame(
         ((l1.x1 - l2.x1) * (l2.y1 - l2.y2) - (l1.y1 - l2.y1) * (l2.x1 - l2.x2)) / denom;
       const u =
         -((l1.x1 - l1.x2) * (l1.y1 - l2.y1) - (l1.y1 - l1.y2) * (l1.x1 - l2.x1)) / denom;
-      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+      if (t >= -0.05 && t <= 1.05 && u >= -0.05 && u <= 1.05) {
         const ix = l1.x1 + t * (l1.x2 - l1.x1);
         const iy = l1.y1 + t * (l1.y2 - l1.y1);
-        if (!intersections.some((p) => Math.hypot(p.x - ix, p.y - iy) < 0.03)) {
+        if (
+          ix >= 0 &&
+          ix <= 1 &&
+          iy >= 0 &&
+          iy <= 1 &&
+          !intersections.some((p) => Math.hypot(p.x - ix, p.y - iy) < 0.025)
+        ) {
           intersections.push({ x: ix, y: iy });
         }
       }
     }
   }
 
-  // Real Text Region Detection (dense high-frequency horizontal character transitions)
+  // Text region detection on normalized gray
   const textRegions: DetectedTextRegion[] = [];
-  const blockW = 24;
-  const blockH = 12;
-  for (let by = 6; by < h - blockH - 4; by += blockH) {
-    for (let bx = 6; bx < w - blockW - 4; bx += blockW) {
+  const blockW = Math.max(18, Math.floor(w * 0.08));
+  const blockH = Math.max(10, Math.floor(h * 0.06));
+  for (let by = 4; by < h - blockH - 4; by += blockH) {
+    for (let bx = 4; bx < w - blockW - 4; bx += blockW) {
       let transitions = 0;
-      for (let y = by + 2; y < by + blockH - 2; y += 3) {
+      for (let y = by + 2; y < by + blockH - 2; y += 2) {
         const ro = y * w;
         for (let x = bx + 1; x < bx + blockW - 1; x += 2) {
-          if (Math.abs(gray[ro + x + 1] - gray[ro + x - 1]) > 24) {
+          if (Math.abs(normGray[ro + x + 1] - normGray[ro + x - 1]) > 45) {
             transitions++;
           }
         }
       }
-      if (transitions >= 12 && transitions <= 52) {
-        // Merge with adjacent horizontal text region if close
+      if (transitions >= 10 && transitions <= 70) {
         const nx = bx / w;
         const ny = by / h;
         const nw = blockW / w;
@@ -427,17 +567,22 @@ export function analyzeCameraFrame(
         );
         if (prev) {
           prev.w = nx + nw - prev.x;
-        } else if (textRegions.length < 12) {
+        } else if (textRegions.length < 14) {
           textRegions.push({ x: nx, y: ny, w: nw, h: nh });
         }
       }
     }
   }
 
-  // Compute tight inner geometric figure bounding box for Figura mode
   let figureBox: VisionOverlayTelemetry['figureBox'] = null;
-  if (intersections.length >= 2 || keypoints.length >= 4) {
-    const pts = intersections.length >= 2 ? intersections : keypoints;
+  if (intersections.length >= 2 || lines.length >= 3) {
+    const pts: Point2D[] =
+      intersections.length >= 2
+        ? intersections
+        : lines.flatMap((l) => [
+            { x: l.x1, y: l.y1 },
+            { x: l.x2, y: l.y2 },
+          ]);
     let fMinX = 1,
       fMinY = 1,
       fMaxX = 0,
@@ -448,7 +593,7 @@ export function analyzeCameraFrame(
       if (p.x > fMaxX) fMaxX = p.x;
       if (p.y > fMaxY) fMaxY = p.y;
     }
-    if (fMaxX - fMinX > 0.12 && fMaxY - fMinY > 0.12) {
+    if (fMaxX - fMinX > 0.1 && fMaxY - fMinY > 0.1) {
       figureBox = {
         minX: Math.max(0.02, fMinX - 0.06),
         minY: Math.max(0.02, fMinY - 0.06),
@@ -462,13 +607,14 @@ export function analyzeCameraFrame(
     quad,
     quadConfidence: quadValid ? Math.min(1, paperRatio * 1.4) : 0,
     keypoints,
-    lines: clippedLines,
+    lines,
     intersections,
     textRegions,
     figureBox,
     sharpness,
-    isBlurry: sharpness < 4.2,
+    isBlurry: sharpness < 2.8,
     isLowLight,
+    normalizedGray: normGray,
   };
 }
 
@@ -482,17 +628,14 @@ function l2Normalize(arr: Float32Array): void {
   }
 }
 
-/**
- * Extracts the 384-dim Spatial Edge Orientation Histogram + 96-dim Line Density Grid
- * from a canonical 192x136 rectified grayscale image.
- */
 export function extractRectifiedDescriptor(
-  gray: Uint8Array,
+  normGray: Uint8Array,
   w = VISION_RECT_W,
   h = VISION_RECT_H
 ): VisionDescriptor {
   const edgeGrid = new Float32Array(EDGE_GRID_COLS * EDGE_GRID_ROWS * EDGE_ANGLE_BINS);
   const densityGrid = new Float32Array(DENSITY_COLS * DENSITY_ROWS);
+  const topology = new Float32Array(TOPOLOGY_DIMS);
 
   const cellW = w / EDGE_GRID_COLS;
   const cellH = h / EDGE_GRID_ROWS;
@@ -501,8 +644,6 @@ export function extractRectifiedDescriptor(
 
   let lapSum = 0;
   let lapCount = 0;
-
-  // First pass: Sobel magnitudes + adaptive threshold
   const mags = new Float32Array(w * h);
   const angles = new Uint8Array(w * h);
   let magTotal = 0;
@@ -512,37 +653,40 @@ export function extractRectifiedDescriptor(
     for (let x = 1; x < w - 1; x++) {
       const idx = ro + x;
       const gx =
-        -gray[idx - w - 1] +
-        gray[idx - w + 1] -
-        2 * gray[idx - 1] +
-        2 * gray[idx + 1] -
-        gray[idx + w - 1] +
-        gray[idx + w + 1];
+        -normGray[idx - w - 1] +
+        normGray[idx - w + 1] -
+        2 * normGray[idx - 1] +
+        2 * normGray[idx + 1] -
+        normGray[idx + w - 1] +
+        normGray[idx + w + 1];
       const gy =
-        -gray[idx - w - 1] -
-        2 * gray[idx - w] -
-        gray[idx - w + 1] +
-        gray[idx + w - 1] +
-        2 * gray[idx + w] +
-        gray[idx + w + 1];
+        -normGray[idx - w - 1] -
+        2 * normGray[idx - w] -
+        normGray[idx - w + 1] +
+        normGray[idx + w - 1] +
+        2 * normGray[idx + w] +
+        normGray[idx + w + 1];
 
       const mag = Math.abs(gx) + Math.abs(gy);
       mags[idx] = mag;
       magTotal += mag;
 
-      if (mag > 10) {
-        let ang = Math.atan2(gy, gx); // -pi..pi
-        if (ang < 0) ang += Math.PI; // 0..pi undirected
-        const bin = Math.min(
+      if (mag > 8) {
+        let ang = Math.atan2(gy, gx);
+        if (ang < 0) ang += Math.PI;
+        angles[idx] = Math.min(
           EDGE_ANGLE_BINS - 1,
           Math.floor((ang / Math.PI) * EDGE_ANGLE_BINS)
         );
-        angles[idx] = bin;
       }
 
       if ((x & 1) === 0 && (y & 1) === 0) {
         lapSum += Math.abs(
-          4 * gray[idx] - gray[idx - 1] - gray[idx + 1] - gray[idx - w] - gray[idx + w]
+          4 * normGray[idx] -
+            normGray[idx - 1] -
+            normGray[idx + 1] -
+            normGray[idx - w] -
+            normGray[idx + w]
         );
         lapCount++;
       }
@@ -550,8 +694,12 @@ export function extractRectifiedDescriptor(
   }
 
   const meanMag = magTotal / (w * h);
-  // Lower adaptive threshold so faint pencil construction lines on paper are preserved
   const edgeThresh = Math.max(12, meanMag * 0.85);
+
+  let horizEnergy = 0,
+    vertEnergy = 0,
+    diagEnergy = 0,
+    strokeCount = 0;
 
   for (let y = 2; y < h - 2; y++) {
     const er = Math.min(EDGE_GRID_ROWS - 1, Math.floor(y / cellH));
@@ -560,21 +708,33 @@ export function extractRectifiedDescriptor(
     for (let x = 2; x < w - 2; x++) {
       const mag = mags[ro + x];
       if (mag < edgeThresh) continue;
+      strokeCount++;
       const ec = Math.min(EDGE_GRID_COLS - 1, Math.floor(x / cellW));
       const dc = Math.min(DENSITY_COLS - 1, Math.floor(x / densW));
       const bin = angles[ro + x];
 
       edgeGrid[(er * EDGE_GRID_COLS + ec) * EDGE_ANGLE_BINS + bin] += mag;
       densityGrid[dr * DENSITY_COLS + dc] += mag;
+
+      if (bin === 0 || bin === 7) vertEnergy += mag;
+      else if (bin === 3 || bin === 4) horizEnergy += mag;
+      else diagEnergy += mag;
     }
   }
 
+  topology[0] = horizEnergy;
+  topology[1] = vertEnergy;
+  topology[2] = diagEnergy;
+  topology[3] = strokeCount / (w * h);
+
   l2Normalize(edgeGrid);
   l2Normalize(densityGrid);
+  l2Normalize(topology);
 
   return {
     edgeGrid,
     densityGrid,
+    topology,
     sharpness: Math.round((lapSum / Math.max(1, lapCount)) * 10) / 10,
   };
 }
@@ -583,7 +743,6 @@ export function rotateGray90CW(src: Uint8Array, w: number, h: number): Uint8Arra
   const dst = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      // (x, y) -> (h - 1 - y, x) in (h x w)
       dst[x * h + (h - 1 - y)] = src[y * w + x];
     }
   }
@@ -603,7 +762,12 @@ export function rotateDescriptor180(desc: VisionDescriptor): VisionDescriptor {
   for (let i = 0; i < desc.densityGrid.length; i++) {
     densityGrid[desc.densityGrid.length - 1 - i] = desc.densityGrid[i];
   }
-  return { edgeGrid, densityGrid, sharpness: desc.sharpness };
+  return {
+    edgeGrid,
+    densityGrid,
+    topology: new Float32Array(desc.topology),
+    sharpness: desc.sharpness,
+  };
 }
 
 export function cosineDot(a: Float32Array, b: Float32Array | number[]): number {

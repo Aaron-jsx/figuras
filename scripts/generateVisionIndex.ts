@@ -19,6 +19,7 @@ export interface VisionIndexEntry {
   bounds: WorldBox2D;
   edgeGrid: number[];
   densityGrid: number[];
+  topology: number[];
   keywords: string[];
 }
 
@@ -332,6 +333,7 @@ async function main() {
       }
     }
 
+    const allInnerText = insideTexts.map((t) => t.text).join(' ');
     const desc = extractRectifiedDescriptor(gray, VISION_RECT_W, VISION_RECT_H);
     entries.push({
       id: `sheet-${idx + 1}`,
@@ -343,7 +345,8 @@ async function main() {
       bounds: frame,
       edgeGrid: quantizeDescriptor(desc.edgeGrid),
       densityGrid: quantizeDescriptor(desc.densityGrid),
-      keywords: extractKeywords(code, title),
+      topology: quantizeDescriptor(desc.topology),
+      keywords: extractKeywords(code, `${title} ${allInnerText}`).filter((k) => k.length >= 2),
     });
   }
 

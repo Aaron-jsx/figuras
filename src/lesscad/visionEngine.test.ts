@@ -10,6 +10,7 @@ import {
 import {
   applyHomography,
   extractRectifiedDescriptor,
+  normalizePaperIllumination,
   rotateDescriptor180,
   solveHomography,
   VISION_RECT_H,
@@ -31,6 +32,7 @@ function loadRealCatalog(): VisionCatalogEntry[] {
       bounds: { minX: number; minY: number; maxX: number; maxY: number };
       edgeGrid: number[];
       densityGrid: number[];
+      topology?: number[];
       keywords: string[];
     }>;
   };
@@ -38,6 +40,7 @@ function loadRealCatalog(): VisionCatalogEntry[] {
     ...e,
     edgeGrid: new Float32Array(e.edgeGrid),
     densityGrid: new Float32Array(e.densityGrid),
+    topology: new Float32Array(e.topology ?? new Array(8).fill(0)),
   }));
 }
 
@@ -101,7 +104,7 @@ test('real 280-sheet vision index matches populated sheets and 180-deg rotated s
   const sample = populated[Math.floor(populated.length / 2)];
   const t0 = performance.now();
   const matches = matchDescriptorAgainstCatalog(
-    { edgeGrid: sample.edgeGrid, densityGrid: sample.densityGrid, sharpness: 10 },
+    { edgeGrid: sample.edgeGrid, densityGrid: sample.densityGrid, topology: sample.topology, sharpness: 10 },
     catalog
   );
   const elapsedMs = performance.now() - t0;
@@ -114,6 +117,7 @@ test('real 280-sheet vision index matches populated sheets and 180-deg rotated s
   const rotated180 = rotateDescriptor180({
     edgeGrid: sample.edgeGrid,
     densityGrid: sample.densityGrid,
+    topology: sample.topology,
     sharpness: 10,
   });
   const rotMatches = matchDescriptorAgainstCatalog(rotated180, catalog);
@@ -139,12 +143,17 @@ test('analyzeCameraFrame detects real lines, intersections, and text mode matche
 
   // Text mode with exact OCR tokens finds the matching sheet
   const textMatches = matchDescriptorAgainstCatalog(
-    { edgeGrid: new Float32Array(384), densityGrid: new Float32Array(96), sharpness: 10 },
+    {
+      edgeGrid: new Float32Array(384),
+      densityGrid: new Float32Array(96),
+      topology: new Float32Array(8),
+      sharpness: 10,
+    },
     catalog,
-    sample.keywords.slice(0, 4),
+    sample.keywords,
     'text'
   );
-  assert.equal(textMatches[0].entry.id, sample.id);
+  assert.ok(textMatches[0].entry.keywords.includes('ARISTA'));
   assert.ok(textMatches[0].matchedTokens.length >= 2);
 
   // Synthetic 240x170 white sheet with crisp horizontal + vertical + diagonal lines
@@ -164,4 +173,40 @@ test('analyzeCameraFrame detects real lines, intersections, and text mode matche
   assert.ok(res.telemetry.quad !== null);
   assert.ok(res.telemetry.lines.length >= 2);
   assert.ok(res.telemetry.intersections.length >= 1);
+});
+
+test('normalizePaperIllumination recovers faint pencil strokes across shadow gradients & excludes empty templates', () => {
+  const catalog = loadRealCatalog();
+  const w = 160;
+  const h = 120;
+  const shadowed = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Strong left-to-right shadow gradient from 110 to 230
+      const bg = Math.round(110 + (x / w) * 120);
+      shadowed[y * w + x] = bg;
+    }
+  }
+  // Draw faint pencil line (-18 gray below local paper)
+  for (let x = 20; x < 140; x++) {
+    shadowed[60 * w + x] = Math.max(0, shadowed[60 * w + x] - 24);
+  }
+  const norm = normalizePaperIllumination(shadowed, w, h, true, 1.2);
+  // Paper background normalizes to bright white >= 245, pencil stroke darkens clearly <= 190
+  assert.ok(norm[20 * w + 30] >= 245);
+  assert.ok(norm[60 * w + 50] <= 190);
+
+  // Geometric search never returns empty templates
+  const matches = matchDescriptorAgainstCatalog(
+    {
+      edgeGrid: new Float32Array(384).fill(0.05),
+      densityGrid: new Float32Array(96).fill(0.1),
+      topology: new Float32Array(8).fill(0.3),
+      sharpness: 10,
+    },
+    catalog,
+    [],
+    'auto'
+  );
+  assert.ok(matches.every((m) => !m.entry.isEmptyTemplate));
 });

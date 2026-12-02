@@ -66,7 +66,7 @@ function LessCadMark() {
 }
 
 export default function App() {
-  const [section, setSection] = useState<WorkspaceSection>('platonic');
+  const [section, setSection] = useState<WorkspaceSection>('cad');
   const [chromeHidden, setChromeHidden] = useState<boolean>(false);
 
   const handleSelectSection = useCallback((next: WorkspaceSection) => {

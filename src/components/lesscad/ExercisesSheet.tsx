@@ -1,0 +1,228 @@
+import { useMemo, useState } from 'react';
+import { Check, FileDown, Focus, Search, X } from 'lucide-react';
+import type { CadTheme, ExerciseSheet } from '../../lesscad/types';
+
+interface ExercisesSheetProps {
+  open: boolean;
+  theme: CadTheme;
+  exercises: ExerciseSheet[];
+  activeExerciseId: string | null;
+  onClose: () => void;
+  onSelectExercise: (exercise: ExerciseSheet) => void;
+  onExportExercises: (ids: string[]) => void;
+}
+
+export function ExercisesSheet({
+  open,
+  theme,
+  exercises,
+  activeExerciseId,
+  onClose,
+  onSelectExercise,
+  onExportExercises,
+}: ExercisesSheetProps) {
+  const [query, setQuery] = useState('');
+  const [multiMode, setMultiMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return exercises;
+    return exercises.filter(
+      (ex) =>
+        ex.code.toLowerCase().includes(q) ||
+        ex.title.toLowerCase().includes(q) ||
+        (ex.subtitle?.toLowerCase().includes(q) ?? false)
+    );
+  }, [exercises, query]);
+
+  if (!open) return null;
+
+  const isDark = theme === 'dark';
+  const surface = isDark
+    ? 'bg-[#141820]/98 text-slate-100 border-white/10'
+    : 'bg-[#FFFFFF]/98 text-[#0B0F19] border-slate-900/12';
+  const muted = isDark ? 'text-slate-400' : 'text-slate-500';
+  const inputBg = isDark
+    ? 'bg-white/5 border-white/10 text-slate-100 placeholder:text-slate-500'
+    : 'bg-slate-100/80 border-slate-900/10 text-slate-900 placeholder:text-slate-400';
+
+  const toggleSelection = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:justify-end sm:p-4"
+      onClick={onClose}
+    >
+      <aside
+        role="dialog"
+        aria-label="Ejercicios y láminas del plano"
+        onClick={(e) => e.stopPropagation()}
+        className={`flex max-h-[84dvh] w-full flex-col rounded-t-3xl border shadow-2xl sm:h-[calc(100dvh-2rem)] sm:max-h-none sm:w-[390px] sm:rounded-2xl ${surface}`}
+      >
+        <div className="flex items-center justify-between border-b border-current/10 px-4 py-3.5">
+          <div>
+            <h2 className="text-sm font-bold tracking-tight">
+              Ejercicios y láminas
+            </h2>
+            <p className={`font-mono-tabular text-[11px] ${muted}`}>
+              {exercises.length} láminas detectadas en Model
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMultiMode((v) => !v);
+                setSelectedIds([]);
+              }}
+              className={`tactile-btn min-h-[38px] rounded-xl border px-2.5 text-[11px] font-semibold ${
+                multiMode
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-current/12 hover:bg-current/5'
+              }`}
+            >
+              {multiMode ? 'Cancelar lote' : 'Lote PDF'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar panel de ejercicios"
+              className="tactile-btn flex h-10 w-10 items-center justify-center rounded-xl hover:bg-current/5"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="border-b border-current/10 px-4 py-2.5">
+          <div className="relative">
+            <Search
+              className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 ${muted}`}
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar lámina o tema…"
+              className={`w-full rounded-xl border py-2.5 pr-3 pl-9 text-sm outline-none focus:ring-2 focus:ring-blue-500/40 ${inputBg}`}
+            />
+          </div>
+        </div>
+
+        <div className="cad-scroll flex-1 space-y-1.5 overflow-y-auto p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+          {filtered.length === 0 ? (
+            <div className={`py-10 text-center text-xs ${muted}`}>
+              No se encontraron láminas con ese criterio.
+            </div>
+          ) : (
+            filtered.map((ex) => {
+              const isActive = activeExerciseId === ex.id;
+              const isChecked = selectedIds.includes(ex.id);
+              return (
+                <div
+                  key={ex.id}
+                  className={`flex items-center gap-2 rounded-xl border p-2.5 transition-colors ${
+                    isActive && !multiMode
+                      ? isDark
+                        ? 'border-blue-500/50 bg-blue-500/15'
+                        : 'border-blue-700/35 bg-blue-50'
+                      : isDark
+                        ? 'border-white/8 bg-white/[0.03] hover:bg-white/[0.06]'
+                        : 'border-slate-900/8 bg-slate-50/70 hover:bg-slate-100/80'
+                  }`}
+                >
+                  {multiMode && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelection(ex.id)}
+                      aria-label={`Seleccionar ${ex.code}`}
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                        isChecked
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-current/20'
+                      }`}
+                    >
+                      {isChecked && <Check className="h-4 w-4" />}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (multiMode) {
+                        toggleSelection(ex.id);
+                      } else {
+                        onSelectExercise(ex);
+                        onClose();
+                      }
+                    }}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tabular rounded-md bg-current/8 px-1.5 py-0.5 text-[10px] font-bold tracking-wide">
+                        #{String(ex.index).padStart(2, '0')} · {ex.code}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs font-semibold leading-snug">
+                      {ex.title}
+                    </p>
+                    {ex.subtitle && (
+                      <p className={`mt-0.5 truncate text-[11px] ${muted}`}>
+                        {ex.subtitle}
+                      </p>
+                    )}
+                  </button>
+
+                  {!multiMode && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectExercise(ex);
+                          onClose();
+                        }}
+                        title="Enfocar ejercicio"
+                        aria-label={`Enfocar ${ex.code}`}
+                        className="tactile-btn flex h-10 w-10 items-center justify-center rounded-lg border border-current/10 hover:bg-current/8"
+                      >
+                        <Focus className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onExportExercises([ex.id])}
+                        title="Exportar a PDF"
+                        aria-label={`Exportar ${ex.code} a PDF`}
+                        className="tactile-btn flex h-10 w-10 items-center justify-center rounded-lg border border-current/10 hover:bg-current/8"
+                      >
+                        <FileDown className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {multiMode && (
+          <div className="border-t border-current/10 p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              disabled={selectedIds.length === 0}
+              onClick={() => onExportExercises(selectedIds)}
+              className="tactile-btn flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white disabled:opacity-40"
+            >
+              <FileDown className="h-4 w-4" />
+              Exportar {selectedIds.length} {selectedIds.length === 1 ? 'lámina' : 'láminas'} a PDF
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}

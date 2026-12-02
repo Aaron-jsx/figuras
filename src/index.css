@@ -208,3 +208,17 @@
   color: #475569;
 }
 
+/* Keep MLightCAD canvas host strictly limited to WebGL canvas without built-in DOM chrome */
+[data-testid='lesscad-canvas-host'] > :not(canvas) {
+  display: none !important;
+}
+
+.ml-ex-ui-toolbar,
+.ml-ex-ui-command-line,
+.ml-ex-ui-shortcut-toolbar,
+.ml-ex-ui-notification-bell,
+.ml-ui-shortcut-toolbar,
+.ml-ui-command-line {
+  display: none !important;
+}
+

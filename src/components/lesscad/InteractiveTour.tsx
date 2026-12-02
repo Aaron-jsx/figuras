@@ -9,6 +9,7 @@ export type TourStepId =
   | 'zoom'
   | 'pan'
   | 'project'
+  | 'layouts'
   | 'exercises'
   | 'measure'
   | 'back-to-pan'
@@ -63,6 +64,16 @@ const TOUR_STEPS: TourStepConfig[] = [
     gesture: 'point',
     interactive: true,
     praise: 'Muy bien, arquitecta.',
+  },
+  {
+    id: 'layouts',
+    title: 'Vistas y presentaciones',
+    messageMobile: 'Y acá cambias entre el plano completo (Model) y las presentaciones armadas como hojas de entrega, tiquita.',
+    messageDesktop: 'Y acá cambias entre el plano completo (Model) y las presentaciones armadas como hojas de entrega, tiquita.',
+    targetSelector: '[data-tour="layout-selector"]',
+    gesture: 'point',
+    interactive: true,
+    praise: 'Esoo, tiquita.',
   },
   {
     id: 'exercises',

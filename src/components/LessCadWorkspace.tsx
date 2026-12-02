@@ -347,6 +347,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     await lessCadEngine.switchLayout(layout.blockTableRecordId);
     setActiveLayoutBtrId(layout.blockTableRecordId);
     notifyStatus(`Presentación: ${layout.name}`);
+    if (tourOpen && activeTourStep === 'layouts') {
+      triggerTourAction('layouts');
+    }
   };
 
   const handleSelectExercise = (exercise: ExerciseSheet) => {
@@ -889,16 +892,25 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             <ChevronDown className="h-3 w-3 shrink-0 opacity-65" />
           </button>
 
-          {/* Mobile Presentation Dropdown */}
+          {/* Mobile Presentation Dropdown (clear label + explanation) */}
           {layouts.length > 0 && (
             <div className="relative sm:hidden">
               <button
                 type="button"
                 data-tour="layout-selector"
-                onClick={() => setLayoutMenuOpen((v) => !v)}
+                onClick={() => {
+                  setLayoutMenuOpen((v) => !v);
+                  if (tourOpen && activeTourStep === 'layouts') {
+                    triggerTourAction('layouts');
+                  }
+                }}
+                aria-label="Cambiar de plano o presentación"
                 className="tactile-btn inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold"
               >
-                <span className="max-w-[78px] truncate">
+                <span className={`text-[10px] font-bold uppercase ${mutedText}`}>
+                  Vista:
+                </span>
+                <span className="max-w-[74px] truncate font-bold">
                   {layouts.find((l) => l.blockTableRecordId === activeLayoutBtrId)?.name ?? 'Model'}
                 </span>
                 <ChevronDown className="h-3 w-3 opacity-65" />
@@ -906,8 +918,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
               {layoutMenuOpen && (
                 <div
-                  className={`absolute top-full left-0 mt-1.5 min-w-[168px] rounded-2xl border p-1.5 shadow-2xl backdrop-blur-md ${surfaceClass}`}
+                  className={`absolute top-full left-0 mt-1.5 min-w-[215px] rounded-2xl border p-2 shadow-2xl backdrop-blur-md ${surfaceClass}`}
                 >
+                  <p className={`px-2 pb-1.5 text-[10px] font-bold tracking-wider uppercase ${mutedText}`}>
+                    Cambiar plano / presentación
+                  </p>
                   {layouts.map((lay) => {
                     const active = lay.blockTableRecordId === activeLayoutBtrId;
                     return (
@@ -918,12 +933,17 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                           setLayoutMenuOpen(false);
                           handleSwitchLayout(lay);
                         }}
-                        className={`tactile-btn flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-xs font-semibold ${
+                        className={`tactile-btn flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold ${
                           active ? 'bg-blue-600 text-white' : 'hover:bg-current/8'
                         }`}
                       >
-                        <span>{lay.name}</span>
-                        {active && <Check className="h-3.5 w-3.5" />}
+                        <div className="min-w-0">
+                          <span className="block truncate">{lay.name}</span>
+                          <span className={`block text-[10px] font-normal ${active ? 'text-blue-100' : mutedText}`}>
+                            {lay.isModel ? 'Plano completo' : 'Hoja de presentación'}
+                          </span>
+                        </div>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0" />}
                       </button>
                     );
                   })}

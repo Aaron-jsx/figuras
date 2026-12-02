@@ -23,19 +23,38 @@ export function ExercisesSheet({
   onExportExercises,
 }: ExercisesSheetProps) {
   const [query, setQuery] = useState('');
+  const [activeTag, setActiveTag] = useState<string>('ALL');
   const [multiMode, setMultiMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  const quickTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ex of exercises) {
+      const m = ex.code.match(/^(LAMINA|LÁMINA)\s*\d+/i);
+      const tag = m ? m[0].toUpperCase().replace('LÁMINA', 'LAMINA') : null;
+      if (tag) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true }))
+      .slice(0, 8)
+      .map(([tag]) => tag);
+  }, [exercises]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return exercises;
-    return exercises.filter(
-      (ex) =>
+    return exercises.filter((ex) => {
+      if (activeTag !== 'ALL') {
+        const normalizedCode = ex.code.toUpperCase().replace('LÁMINA', 'LAMINA');
+        if (!normalizedCode.includes(activeTag)) return false;
+      }
+      if (!q) return true;
+      return (
         ex.code.toLowerCase().includes(q) ||
         ex.title.toLowerCase().includes(q) ||
         (ex.subtitle?.toLowerCase().includes(q) ?? false)
-    );
-  }, [exercises, query]);
+      );
+    });
+  }, [exercises, query, activeTag]);
 
   const isDark = theme === 'dark';
   const surface = isDark
@@ -108,7 +127,7 @@ export function ExercisesSheet({
           </div>
         </div>
 
-        <div className="border-b border-current/10 px-4 py-2.5">
+        <div className="space-y-2 border-b border-current/10 px-4 py-2.5">
           <div className="relative">
             <Search
               className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 ${muted}`}
@@ -121,6 +140,36 @@ export function ExercisesSheet({
               className={`w-full rounded-xl border py-2.5 pr-3 pl-9 text-sm outline-none focus:ring-2 focus:ring-blue-500/40 ${inputBg}`}
             />
           </div>
+
+          {quickTags.length > 0 && (
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveTag('ALL')}
+                className={`tactile-btn shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                  activeTag === 'ALL'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-current/6 opacity-75 hover:opacity-100'
+                }`}
+              >
+                Todas
+              </button>
+              {quickTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setActiveTag(tag)}
+                  className={`tactile-btn font-mono-tabular shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                    activeTag === tag
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-current/6 opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="cad-scroll flex-1 space-y-1.5 overflow-y-auto p-3 pb-[max(12px,env(safe-area-inset-bottom))]">

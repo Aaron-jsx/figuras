@@ -4,10 +4,13 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  ChevronDown,
   Crop,
   Crosshair,
+  FileCode2,
   FileDown,
   FolderOpen,
+  HelpCircle,
   History,
   Layers,
   Loader2,
@@ -56,6 +59,11 @@ import type {
 import { EditPalette } from './lesscad/EditPalette';
 import { EntityInspectorBar } from './lesscad/EntityInspectorBar';
 import { ExercisesSheet } from './lesscad/ExercisesSheet';
+import {
+  InteractiveTour,
+  isTourCompleted,
+  type TourStepId,
+} from './lesscad/InteractiveTour';
 import { LayersSheet } from './lesscad/LayersSheet';
 import { LessCadIntro } from './lesscad/LessCadIntro';
 import {
@@ -64,6 +72,7 @@ import {
 } from './lesscad/MeasurementOverlay';
 import { MeasurementsSheet } from './lesscad/MeasurementsSheet';
 import { PdfExportModal } from './lesscad/PdfExportModal';
+import { ProjectSheet } from './lesscad/ProjectSheet';
 
 interface LessCadWorkspaceProps {
   onFullscreenChange?: (isFullscreen: boolean) => void;
@@ -125,8 +134,24 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const [exercisesOpen, setExercisesOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [measurementsOpen, setMeasurementsOpen] = useState(false);
+  const [projectSheetOpen, setProjectSheetOpen] = useState(false);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [measureMenuOpen, setMeasureMenuOpen] = useState(false);
+
+  // Interactive First-Time Tour
+  const [tourOpen, setTourOpen] = useState(false);
+  const [activeTourStep, setActiveTourStep] = useState<TourStepId>('welcome');
+  const [tourSignal, setTourSignal] = useState<{ stepId: TourStepId; seq: number } | null>(null);
+  const tourSeqRef = useRef(0);
+  const tourPanStartRef = useRef<{ x: number; y: number } | null>(null);
+  const tourTempMeasurementIdsRef = useRef<Set<string>>(new Set());
+  const easterTapRef = useRef<{ count: number; last: number }>({ count: 0, last: 0 });
+
+  const triggerTourAction = useCallback((stepId: TourStepId) => {
+    tourSeqRef.current += 1;
+    setTourSignal({ stepId, seq: tourSeqRef.current });
+  }, []);
 
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [pdfInitialScope, setPdfInitialScope] = useState<PdfScope>('full');
@@ -339,6 +364,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     lessCadEngine.resetView();
     setMoreMenuOpen(false);
     notifyStatus('Vista ajustada al plano');
+    if (tourOpen && activeTourStep === 'reset') {
+      triggerTourAction('reset');
+    }
   };
 
   const handleGoBackView = () => {
@@ -394,6 +422,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       lessCadEngine.setNavigationMode('pan');
     } else {
       lessCadEngine.setNavigationMode('pan');
+      if (tourOpen && activeTourStep === 'measure') {
+        triggerTourAction('measure');
+      }
     }
   };
 
@@ -429,9 +460,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       createdAt: Date.now(),
     };
     setMeasurements((prev) => [rec, ...prev]);
+    if (tourOpen) tourTempMeasurementIdsRef.current.add(rec.id);
     setSelectedMeasurementId(rec.id);
     setDraftPoints([]);
     notifyStatus(`Área: ${formatAreaInUnit(area, insunits, areaUnit)}`);
+    if (tourOpen && activeTourStep === 'measure') triggerTourAction('measure');
   };
 
   // Interactive Tool Layer (with -68px touch offset on mobile so finger never hides the point)
@@ -494,9 +527,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           createdAt: Date.now(),
         };
         setMeasurements((prev) => [rec, ...prev]);
+        if (tourOpen) tourTempMeasurementIdsRef.current.add(rec.id);
         setSelectedMeasurementId(rec.id);
         setDraftPoints([]);
         notifyStatus(`Distancia: ${formatLength(distance, insunits)}`);
+        if (tourOpen && activeTourStep === 'measure') triggerTourAction('measure');
       }
       return;
     }
@@ -683,6 +718,33 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       <div
         ref={canvasHostRef}
         data-testid="lesscad-canvas-host"
+        onWheel={() => {
+          if (tourOpen && activeTourStep === 'zoom') {
+            triggerTourAction('zoom');
+          }
+        }}
+        onTouchMove={(e) => {
+          if (tourOpen && activeTourStep === 'zoom' && e.touches.length >= 2) {
+            triggerTourAction('zoom');
+          }
+        }}
+        onPointerDown={(e) => {
+          if (tourOpen && activeTourStep === 'pan' && activeTool === 'pan') {
+            tourPanStartRef.current = { x: e.clientX, y: e.clientY };
+          }
+        }}
+        onPointerUp={(e) => {
+          if (tourOpen && activeTourStep === 'pan' && tourPanStartRef.current) {
+            const dist = Math.hypot(
+              e.clientX - tourPanStartRef.current.x,
+              e.clientY - tourPanStartRef.current.y
+            );
+            tourPanStartRef.current = null;
+            if (dist >= 24) {
+              triggerTourAction('pan');
+            }
+          }
+        }}
         className="absolute inset-0 h-full w-full touch-none"
       />
 
@@ -774,6 +836,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
             <button
               type="button"
+              data-tour="back-to-pan-btn"
               onClick={returnToPanMode}
               className="tactile-btn inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2.5 text-[11px] font-bold hover:bg-white/25"
             >
@@ -784,34 +847,97 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         </div>
       )}
 
-      {/* Floating Top Architectural Context Bar */}
+      {/* Floating Top Architectural Context Bar (Zero-Clipping Mobile + Desktop) */}
       <div
-        className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-2.5 sm:px-5 ${
+        className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-2 sm:px-5 ${
           isFullscreen
             ? 'top-[max(8px,env(safe-area-inset-top))]'
             : 'top-[calc(max(8px,env(safe-area-inset-top))+54px)] sm:top-[64px]'
         }`}
       >
         <div
-          className={`pointer-events-auto flex max-w-full items-center gap-1.5 rounded-2xl border px-2.5 py-1.5 backdrop-blur-md sm:gap-2.5 ${surfaceClass}`}
+          className={`pointer-events-auto relative flex max-w-full items-center gap-1 rounded-2xl border px-2 py-1 backdrop-blur-md sm:gap-2 sm:px-2.5 sm:py-1.5 ${surfaceClass}`}
         >
-          {/* File Name & Entity Count */}
-          <div className="hidden min-w-0 items-center gap-2 pr-1 lg:flex">
-            <span className="max-w-[180px] truncate text-xs font-bold tracking-tight">
-              {displayTitle}
-            </span>
-            {stats && (
-              <span
-                className={`font-mono-tabular shrink-0 rounded-md bg-current/6 px-1.5 py-0.5 text-[10px] font-semibold ${mutedText}`}
-              >
-                {stats.modelEntityCount.toLocaleString('es-ES')} ent.
-              </span>
-            )}
-          </div>
+          {/* Clear Project Selector Button (visible on both mobile & desktop) */}
+          <button
+            type="button"
+            data-tour="project-selector"
+            onClick={() => {
+              const now = Date.now();
+              if (now - easterTapRef.current.last < 650) {
+                easterTapRef.current.count += 1;
+              } else {
+                easterTapRef.current.count = 1;
+              }
+              easterTapRef.current.last = now;
+              if (easterTapRef.current.count >= 5) {
+                easterTapRef.current.count = 0;
+                notifyStatus('Hecho con cariño para ti, arquitecta.');
+              }
 
-          {/* Layout / Presentation Switcher */}
+              setLayoutMenuOpen(false);
+              setProjectSheetOpen(true);
+              if (tourOpen && activeTourStep === 'project') {
+                triggerTourAction('project');
+              }
+            }}
+            title="Cambiar o importar proyecto DWG/DXF"
+            className="tactile-btn inline-flex min-h-[38px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-xl bg-current/6 px-2.5 text-left text-[11px] font-bold hover:bg-current/10 sm:max-w-[220px]"
+          >
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+            <span className="truncate">{displayTitle}</span>
+            <ChevronDown className="h-3 w-3 shrink-0 opacity-65" />
+          </button>
+
+          {/* Mobile Presentation Dropdown */}
           {layouts.length > 0 && (
-            <div className="no-scrollbar flex max-w-[44vw] items-center gap-0.5 overflow-x-auto rounded-xl bg-current/6 p-0.5 sm:max-w-none">
+            <div className="relative sm:hidden">
+              <button
+                type="button"
+                data-tour="layout-selector"
+                onClick={() => setLayoutMenuOpen((v) => !v)}
+                className="tactile-btn inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold"
+              >
+                <span className="max-w-[78px] truncate">
+                  {layouts.find((l) => l.blockTableRecordId === activeLayoutBtrId)?.name ?? 'Model'}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-65" />
+              </button>
+
+              {layoutMenuOpen && (
+                <div
+                  className={`absolute top-full left-0 mt-1.5 min-w-[168px] rounded-2xl border p-1.5 shadow-2xl backdrop-blur-md ${surfaceClass}`}
+                >
+                  {layouts.map((lay) => {
+                    const active = lay.blockTableRecordId === activeLayoutBtrId;
+                    return (
+                      <button
+                        key={lay.id}
+                        type="button"
+                        onClick={() => {
+                          setLayoutMenuOpen(false);
+                          handleSwitchLayout(lay);
+                        }}
+                        className={`tactile-btn flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-xs font-semibold ${
+                          active ? 'bg-blue-600 text-white' : 'hover:bg-current/8'
+                        }`}
+                      >
+                        <span>{lay.name}</span>
+                        {active && <Check className="h-3.5 w-3.5" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Desktop Layout / Presentation Switcher */}
+          {layouts.length > 0 && (
+            <div
+              data-tour="layout-selector"
+              className="no-scrollbar hidden max-w-[36vw] items-center gap-0.5 overflow-x-auto rounded-xl bg-current/6 p-0.5 sm:flex lg:max-w-none"
+            >
               {layouts.map((lay) => {
                 const active = lay.blockTableRecordId === activeLayoutBtrId;
                 return (
@@ -834,13 +960,20 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             </div>
           )}
 
-          {/* Individual Exercises Quick Access */}
+          {/* Individual Exercises Quick Access (Never clipped) */}
           {exercises.length > 0 && (
             <button
               type="button"
-              onClick={() => setExercisesOpen(true)}
-              title="Explorar láminas y ejercicios (E)"
-              className="tactile-btn inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold hover:bg-current/6"
+              data-tour="exercises-btn"
+              onClick={() => {
+                setLayoutMenuOpen(false);
+                setExercisesOpen(true);
+                if (tourOpen && activeTourStep === 'exercises') {
+                  triggerTourAction('exercises');
+                }
+              }}
+              title="Explorar y filtrar láminas y ejercicios (E)"
+              className="tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold hover:bg-current/6"
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
               <span>Ejercicios</span>
@@ -859,7 +992,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 lessCadEngine.cancelActiveCommand();
                 returnToPanMode();
               }}
-              className={`tactile-btn min-h-[36px] rounded-[10px] px-2.5 text-[11px] font-semibold ${
+              className={`tactile-btn min-h-[36px] rounded-[10px] px-2 text-[11px] font-semibold sm:px-2.5 ${
                 mode === 'view'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'opacity-75 hover:opacity-100'
@@ -873,14 +1006,14 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 returnToPanMode();
                 setMode('edit');
               }}
-              className={`tactile-btn inline-flex min-h-[36px] items-center gap-1 rounded-[10px] px-2.5 text-[11px] font-semibold ${
+              className={`tactile-btn inline-flex min-h-[36px] items-center gap-1 rounded-[10px] px-2 text-[11px] font-semibold sm:px-2.5 ${
                 mode === 'edit'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'opacity-75 hover:opacity-100'
               }`}
             >
               <Pencil className="h-3 w-3" />
-              <span className="hidden sm:inline">Editar</span>
+              <span className="hidden md:inline">Editar</span>
             </button>
           </div>
         </div>
@@ -1113,6 +1246,17 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   <Play className="h-4 w-4" />
                   <span>Ver secuencia de inicio</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setTourOpen(true);
+                  }}
+                  className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
+                >
+                  <HelpCircle className="h-4 w-4" />
+                  <span>Ver tutorial interactivo</span>
+                </button>
               </div>
             )}
 
@@ -1133,6 +1277,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
               <button
                 type="button"
+                data-tour="reset-btn"
                 onClick={handleResetView}
                 title="Restaurar y ajustar todo el plano (Z)"
                 aria-label="Restaurar vista del plano"
@@ -1177,6 +1322,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
               <button
                 type="button"
+                data-tour="measure-btn"
                 onClick={() => {
                   setMoreMenuOpen(false);
                   setMeasureMenuOpen((v) => !v);
@@ -1199,6 +1345,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
               <button
                 type="button"
+                data-tour="export-btn"
                 onClick={() => {
                   setMoreMenuOpen(false);
                   setMeasureMenuOpen(false);
@@ -1260,6 +1407,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               // Ignore
             }
             setShowIntro(false);
+            if (!isTourCompleted()) {
+              window.setTimeout(() => setTourOpen(true), 260);
+            }
           }}
         />
       )}
@@ -1401,6 +1551,30 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         initialExerciseIds={pdfInitialExercises}
         onClose={() => setPdfModalOpen(false)}
         onRequestSelectRegion={() => setRegionSelecting(true)}
+      />
+      <ProjectSheet
+        open={projectSheetOpen}
+        theme={theme}
+        stats={stats}
+        onClose={() => setProjectSheetOpen(false)}
+        onImportNewFile={() => fileInputRef.current?.click()}
+      />
+
+      <InteractiveTour
+        open={tourOpen && !loading && !showIntro && !errorMsg}
+        theme={theme}
+        completedActionSignal={tourSignal}
+        onStepChange={(stepId) => setActiveTourStep(stepId)}
+        onClose={() => {
+          setTourOpen(false);
+          // Clean up temporary measurements created during the interactive tour
+          if (tourTempMeasurementIdsRef.current.size > 0) {
+            const tempIds = tourTempMeasurementIdsRef.current;
+            setMeasurements((prev) => prev.filter((m) => !tempIds.has(m.id)));
+            tourTempMeasurementIdsRef.current.clear();
+          }
+          returnToPanMode();
+        }}
       />
     </div>
   );

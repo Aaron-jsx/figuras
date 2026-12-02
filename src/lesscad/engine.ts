@@ -56,7 +56,7 @@ export function formatCadError(err: unknown): string {
   return String(err ?? 'Error desconocido');
 }
 
-const LIGHT_BG_HEX = 0xfaf9f6; // Warm architectural vellum
+const LIGHT_BG_HEX = 0xffffff; // Pure white so ACI 7 text/lines auto-invert to crisp black
 const DARK_BG_HEX = 0x0e1116;  // Deep drafting slate
 
 let dwgConverterRegistered = false;
@@ -245,6 +245,7 @@ export class LessCadEngine {
 
     const bgHex = this.theme === 'light' ? LIGHT_BG_HEX : DARK_BG_HEX;
     const bgColor = layoutBackgroundColorFromRgb(bgHex);
+    const dbSysVar = AcDbSysVarManager.instance();
 
     const success = await manager.openDocument(fileName, buffer, {
       mode: AcEdOpenMode.Write,
@@ -256,6 +257,7 @@ export class LessCadEngine {
         paperbkcolor: bgColor,
       },
     });
+    void dbSysVar;
 
     if (!success) {
       throw new Error(`El motor CAD no pudo abrir "${fileName}". Verifica que sea un DWG o DXF válido.`);

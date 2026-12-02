@@ -182,6 +182,30 @@ export function PdfExportModal({
     setTimeout(() => setDownloaded(false), 2200);
   };
 
+  const handleDownloadPng = () => {
+    const canvas = document.querySelector<HTMLCanvasElement>(
+      '[data-testid="lesscad-canvas-host"] canvas'
+    );
+    if (!canvas) {
+      setErrorMsg('No se encontró el lienzo activo para capturar PNG.');
+      return;
+    }
+    const stem = fileName.replace(/\.(dwg|dxf)$/i, '');
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${stem}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setDownloaded(true);
+      setTimeout(() => setDownloaded(false), 2200);
+    }, 'image/png');
+  };
+
   if (!open) return null;
 
   const isDark = theme === 'dark';
@@ -664,7 +688,7 @@ export function PdfExportModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between gap-3 border-t border-current/10 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-current/10 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5">
           <button
             type="button"
             onClick={onClose}
@@ -673,21 +697,32 @@ export function PdfExportModal({
             Cerrar
           </button>
 
-          <button
-            type="button"
-            disabled={generating || (config.scope === 'region' && !regionBox)}
-            onClick={handleDownload}
-            className="tactile-btn inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-45"
-          >
-            {generating ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : downloaded ? (
-              <Check className="h-4 w-4" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-            {downloaded ? 'PDF descargado' : 'Descargar PDF'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadPng}
+              className="tactile-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-current/15 px-3.5 text-xs font-semibold hover:bg-current/5"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Imagen PNG</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={generating || (config.scope === 'region' && !regionBox)}
+              onClick={handleDownload}
+              className="tactile-btn inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-45"
+            >
+              {generating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : downloaded ? (
+                <Check className="h-4 w-4" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              {downloaded ? 'Descargado' : 'Exportar PDF'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

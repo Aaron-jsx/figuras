@@ -1206,11 +1206,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setPdfInitialExercises([]);
                   setPdfModalOpen(true);
                 }}
-                title="Exportar a PDF vectorial (P)"
+                title="Exportar plano (PDF / PNG) (P)"
                 className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 sm:px-3"
               >
                 <FileDown className="h-4 w-4 shrink-0" />
-                <span>PDF</span>
+                <span>Exportar</span>
               </button>
 
               <button

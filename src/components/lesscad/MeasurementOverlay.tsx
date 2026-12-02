@@ -454,6 +454,28 @@ export function MeasurementOverlay({
         return null;
       })()}
 
+      {/* High-Contrast Precision Reticle (always visible when measuring/inspecting) */}
+      {activeTool !== 'pan' && (activeSnap || hoverWorld) && (() => {
+        const target = activeSnap ?? hoverWorld!;
+        const s = toScreen(target);
+        if (!s) return null;
+        return (
+          <g transform={`translate(${s.x}, ${s.y})`}>
+            {/* High-contrast halo so reticle is visible on both light paper and dark slate */}
+            <line x1={-16} y1={0} x2={-5} y2={0} stroke={isDark ? '#0B0F19' : '#FFFFFF'} strokeWidth={3.5} />
+            <line x1={5} y1={0} x2={16} y2={0} stroke={isDark ? '#0B0F19' : '#FFFFFF'} strokeWidth={3.5} />
+            <line x1={0} y1={-16} x2={0} y2={-5} stroke={isDark ? '#0B0F19' : '#FFFFFF'} strokeWidth={3.5} />
+            <line x1={0} y1={5} x2={0} y2={16} stroke={isDark ? '#0B0F19' : '#FFFFFF'} strokeWidth={3.5} />
+
+            <line x1={-15} y1={0} x2={-5} y2={0} stroke={strokeMain} strokeWidth={1.8} />
+            <line x1={5} y1={0} x2={15} y2={0} stroke={strokeMain} strokeWidth={1.8} />
+            <line x1={0} y1={-15} x2={0} y2={-5} stroke={strokeMain} strokeWidth={1.8} />
+            <line x1={0} y1={5} x2={0} y2={15} stroke={strokeMain} strokeWidth={1.8} />
+            <circle cx={0} cy={0} r={3.2} fill="none" stroke={strokeMain} strokeWidth={1.6} />
+          </g>
+        );
+      })()}
+
       {/* Object Snap Marker */}
       {activeSnap && (() => {
         const s = toScreen(activeSnap);

@@ -437,16 +437,15 @@ export class LessCadEngine {
     this.pushCurrentViewToHistory();
     view.activeLayoutBtrId = blockTableRecordId;
     await view.waitUntilIdle?.();
+
     const isModel = blockTableRecordId === db.tables.blockTable.modelSpace.objectId;
     if (isModel && this.initialModelBox) {
       this.zoomToBox(this.initialModelBox, 0.24, false);
     } else {
-      view.zoomToFitDrawing(600, blockTableRecordId);
-      // Slight zoom-out margin so paper borders aren't clipped behind top/bottom floating bars
-      const vb = this.getCurrentViewBox();
-      if (vb) {
-        this.zoomToBox(vb, 0.22, false);
-      }
+      view.zoomToFitDrawing(1200, blockTableRecordId);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await view.waitUntilIdle?.();
+      view.zoomToFitDrawing(1200, blockTableRecordId);
     }
     this.applyTheme(this.theme);
   }
@@ -509,11 +508,7 @@ export class LessCadEngine {
       this.zoomToBox(this.initialModelBox, 0.24, false);
       return;
     }
-    view.zoomToFitDrawing(500, view.activeLayoutBtrId);
-    const vb = this.getCurrentViewBox();
-    if (vb) {
-      this.zoomToBox(vb, 0.22, false);
-    }
+    view.zoomToFitDrawing(800, view.activeLayoutBtrId);
   }
 
   resetView(): void {

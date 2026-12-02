@@ -21,7 +21,6 @@ import {
   Play,
   RotateCcw,
   Ruler,
-  Scan,
   Sun,
   X,
 } from 'lucide-react';
@@ -435,22 +434,45 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     notifyStatus(`Área: ${formatAreaInUnit(area, insunits, areaUnit)}`);
   };
 
-  // Interactive Tool Layer (for Distance, Area, Angle, Radius, Length, Coordinate, Inspect)
-  const handleToolPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const resolved = resolveSnappedPoint(e.clientX, e.clientY);
+  // Interactive Tool Layer (with -68px touch offset on mobile so finger never hides the point)
+  const getEffectiveCoords = (e: React.PointerEvent<HTMLDivElement>) => {
+    const isTouch = e.pointerType === 'touch';
+    return {
+      x: e.clientX,
+      y: isTouch ? Math.max(40, e.clientY - 68) : e.clientY,
+      isTouch,
+    };
+  };
+
+  const handleToolPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { x, y, isTouch } = getEffectiveCoords(e);
+    const resolved = resolveSnappedPoint(x, y);
     if (!resolved) return;
     setHoverWorld(resolved.world);
     setActiveSnap(resolved.snap);
-    if (e.pointerType === 'touch') {
-      setLoupeScreen({ x: e.clientX, y: e.clientY });
+    if (isTouch) {
+      setLoupeScreen({ x, y });
+    }
+  };
+
+  const handleToolPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const { x, y, isTouch } = getEffectiveCoords(e);
+    const resolved = resolveSnappedPoint(x, y);
+    if (!resolved) return;
+    setHoverWorld(resolved.world);
+    setActiveSnap(resolved.snap);
+    if (isTouch) {
+      setLoupeScreen({ x, y });
     } else {
       setLoupeScreen(null);
     }
   };
 
   const handleToolPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const { x, y } = getEffectiveCoords(e);
     setLoupeScreen(null);
-    const resolved = resolveSnappedPoint(e.clientX, e.clientY);
+    const resolved = resolveSnappedPoint(x, y);
     if (!resolved) return;
     const pt = resolved.world;
 
@@ -686,8 +708,14 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       {/* Interactive Capture Layer when a Point/Measure/Inspect Tool is Active */}
       {activeTool !== 'pan' && !regionSelecting && !loading && !errorMsg && (
         <div
+          onPointerDown={handleToolPointerDown}
           onPointerMove={handleToolPointerMove}
           onPointerUp={handleToolPointerUp}
+          onPointerCancel={() => {
+            setLoupeScreen(null);
+            setHoverWorld(null);
+            setActiveSnap(null);
+          }}
           className="fixed inset-0 z-25 cursor-crosshair touch-none"
         />
       )}
@@ -1090,16 +1118,28 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
             <nav
               aria-label="Herramientas principales de LessCAD"
-              className={`pointer-events-auto flex items-center gap-1 rounded-2xl border p-1 backdrop-blur-md ${surfaceClass}`}
+              className={`pointer-events-auto flex max-w-[96vw] items-center gap-0.5 rounded-2xl border p-1 backdrop-blur-md sm:gap-1 ${surfaceClass}`}
             >
               <button
                 type="button"
-                onClick={handleResetView}
-                title="Ajustar plano a pantalla (Z)"
-                className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold hover:bg-current/8"
+                onClick={handleGoBackView}
+                title="Regresar a la vista anterior"
+                aria-label="Regresar a la vista anterior"
+                className="tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold hover:bg-current/8 sm:min-w-[44px] sm:px-2.5"
               >
-                <Scan className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Ajustar</span>
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline">Volver</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetView}
+                title="Restaurar y ajustar todo el plano (Z)"
+                aria-label="Restaurar vista del plano"
+                className="tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold hover:bg-current/8 sm:min-w-[44px] sm:px-2.5"
+              >
+                <RotateCcw className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Restaurar</span>
               </button>
 
               <button
@@ -1110,7 +1150,8 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setRegionSelecting(true);
                 }}
                 title="Seleccionar región para ampliar o exportar"
-                className={`tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold ${
+                aria-label="Seleccionar región"
+                className={`tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold sm:min-w-[44px] sm:px-2.5 ${
                   regionSelecting ? 'bg-blue-600 text-white' : 'hover:bg-current/8'
                 }`}
               >
@@ -1127,7 +1168,8 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setLayersOpen(true);
                 }}
                 title="Control de capas (L)"
-                className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold hover:bg-current/8"
+                aria-label="Capas"
+                className="tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold hover:bg-current/8 sm:min-w-[44px] sm:px-2.5"
               >
                 <Layers className="h-4 w-4 shrink-0" />
                 <span className="hidden sm:inline">Capas</span>
@@ -1140,7 +1182,8 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setMeasureMenuOpen((v) => !v);
                 }}
                 title="Medir e inspeccionar entidades"
-                className={`tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold ${
+                aria-label="Medir"
+                className={`tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold sm:min-w-[44px] sm:px-2.5 ${
                   measureMenuOpen || activeTool !== 'pan'
                     ? 'bg-blue-600 text-white'
                     : 'hover:bg-current/8'
@@ -1164,7 +1207,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setPdfModalOpen(true);
                 }}
                 title="Exportar a PDF vectorial (P)"
-                className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+                className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 sm:px-3"
               >
                 <FileDown className="h-4 w-4 shrink-0" />
                 <span>PDF</span>
@@ -1177,7 +1220,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setMoreMenuOpen((v) => !v);
                 }}
                 aria-label="Más opciones"
-                className={`tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl hover:bg-current/8 ${
+                className={`tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl hover:bg-current/8 sm:min-w-[44px] ${
                   moreMenuOpen ? 'bg-current/10' : ''
                 }`}
               >

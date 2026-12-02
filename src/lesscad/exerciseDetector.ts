@@ -229,6 +229,34 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
     }
   }
 
+  // Also reconstruct closed 4-LINE sheet frames directly (catches sheets whose
+  // LAMINA text is outside the border, missing, or inside a block).
+  for (const bot of horizLines) {
+    if (bot.len < 180 || bot.len > 450) continue;
+    const vm = vertLines.find(
+      (v) =>
+        (Math.abs(v.x - bot.x1) < tol || Math.abs(v.x - bot.x2) < tol) &&
+        Math.abs(v.y1 - bot.y) < tol &&
+        v.len >= 130 &&
+        v.len <= 350
+    );
+    if (!vm) continue;
+    const top = horizLines.find(
+      (t) =>
+        Math.abs(t.y - vm.y2) < tol &&
+        Math.abs(t.x1 - bot.x1) < tol &&
+        Math.abs(t.x2 - bot.x2) < tol
+    );
+    if (top) {
+      candidateFrames.push({
+        minX: bot.x1,
+        minY: bot.y,
+        maxX: bot.x2,
+        maxY: top.y,
+      });
+    }
+  }
+
   // Deduplicate nested/overlapping frames (always keep outermost sheet border)
   const sortedFrames = [...candidateFrames].sort((a, b) => getBoxArea(b) - getBoxArea(a));
   const uniqueFrames: WorldBox2D[] = [];

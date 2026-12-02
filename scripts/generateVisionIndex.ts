@@ -186,6 +186,29 @@ async function main() {
     }
   }
 
+  // Also reconstruct closed 4-LINE sheet frames directly (catches sheets whose
+  // LAMINA text is outside the border, missing, or inside a block).
+  for (const bot of horiz) {
+    if (bot.len < 180 || bot.len > 450) continue;
+    const vm = vert.find(
+      (v) =>
+        (Math.abs(v.x - bot.x1) < tol || Math.abs(v.x - bot.x2) < tol) &&
+        Math.abs(v.y1 - bot.y) < tol &&
+        v.len >= 130 &&
+        v.len <= 350
+    );
+    if (!vm) continue;
+    const top = horiz.find(
+      (t) =>
+        Math.abs(t.y - vm.y2) < tol &&
+        Math.abs(t.x1 - bot.x1) < tol &&
+        Math.abs(t.x2 - bot.x2) < tol
+    );
+    if (top) {
+      candidateFrames.push({ minX: bot.x1, minY: bot.y, maxX: bot.x2, maxY: top.y });
+    }
+  }
+
   const area = (b: WorldBox2D) => Math.max(0, b.maxX - b.minX) * Math.max(0, b.maxY - b.minY);
   const sorted = [...candidateFrames].sort((a, b) => area(b) - area(a));
   const uniqueFrames: WorldBox2D[] = [];

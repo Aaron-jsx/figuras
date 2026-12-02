@@ -199,15 +199,24 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       if (exercises.length === 0) return null;
       const wp = lessCadEngine.screenToWorld(clientX, clientY);
       if (!wp) return null;
-      return (
-        exercises.find(
-          (ex) =>
-            wp.x >= ex.bounds.minX &&
-            wp.x <= ex.bounds.maxX &&
-            wp.y >= ex.bounds.minY &&
-            wp.y <= ex.bounds.maxY
-        ) ?? null
-      );
+      let best: ExerciseSheet | null = null;
+      let bestArea = Infinity;
+      for (const ex of exercises) {
+        if (
+          wp.x >= ex.bounds.minX &&
+          wp.x <= ex.bounds.maxX &&
+          wp.y >= ex.bounds.minY &&
+          wp.y <= ex.bounds.maxY
+        ) {
+          const area =
+            (ex.bounds.maxX - ex.bounds.minX) * (ex.bounds.maxY - ex.bounds.minY);
+          if (area < bestArea) {
+            bestArea = area;
+            best = ex;
+          }
+        }
+      }
+      return best;
     },
     [exercises]
   );
@@ -900,6 +909,12 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           setHoveredSheet(null);
           setHoveredRect(null);
         }}
+        onPointerCancel={(e) => {
+          tapGestureRef.current.pointers.delete(e.pointerId);
+          if (tapGestureRef.current.pointers.size === 0) {
+            tapGestureRef.current.hadMultiTouch = false;
+          }
+        }}
         onPointerUp={(e) => {
           const tg = tapGestureRef.current;
           tg.pointers.delete(e.pointerId);
@@ -928,7 +943,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             !loading &&
             !errorMsg &&
             !tourOpen &&
-            e.button === 0
+            (e.button === 0 || e.pointerType === 'touch')
           ) {
             const hit = findSheetAtClientPoint(e.clientX, e.clientY);
             if (hit) {

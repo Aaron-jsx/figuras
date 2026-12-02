@@ -276,9 +276,9 @@ export function InteractiveTour({
   const isTargetInCenter = !targetRect;
 
   const bubblePositionClass = isTargetInCenter
-    ? 'top-[calc(max(12px,env(safe-area-inset-top))+158px)] lg:top-[128px]'
+    ? 'top-[calc(max(12px,env(safe-area-inset-top))+106px)] lg:top-[128px]'
     : isTargetInBottomHalf
-      ? 'top-[calc(max(12px,env(safe-area-inset-top))+158px)] lg:top-[128px]'
+      ? 'top-[calc(max(12px,env(safe-area-inset-top))+106px)] lg:top-[128px]'
       : 'bottom-[calc(max(16px,env(safe-area-inset-bottom))+76px)] sm:bottom-[86px]';
 
   // Calculate hand overlay coordinates

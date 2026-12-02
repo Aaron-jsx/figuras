@@ -863,7 +863,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
       {/* Contextual Active Tool Guidance Bar (with obvious Cancel / Return to Pan button) */}
       {activeTool !== 'pan' && !regionSelecting && !loading && !errorMsg && (
-        <div className="pointer-events-none fixed top-[calc(max(8px,env(safe-area-inset-top))+154px)] inset-x-0 z-30 flex justify-center px-3 lg:top-[116px]">
+        <div className="pointer-events-none fixed top-[calc(max(8px,env(safe-area-inset-top))+102px)] inset-x-0 z-30 flex justify-center px-3 lg:top-[116px]">
           <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-2xl border border-blue-500/30 bg-[#0B0F19]/95 px-3 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
             <Crosshair className="h-3.5 w-3.5 shrink-0 text-teal-400" />
             <span className="truncate">{TOOL_GUIDANCE[activeTool]}</span>
@@ -906,12 +906,12 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         </div>
       )}
 
-      {/* Floating Top Architectural Context Bar (2-row balanced grid on mobile/tablet, 1-row on lg+) */}
+      {/* Floating Top Architectural Context Bar (aligned beside hamburger on mobile, centered below header on md+) */}
       <div
-        className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-2.5 sm:px-5 ${
+        className={`pointer-events-none fixed inset-x-0 z-30 flex justify-end pr-2.5 sm:px-5 md:justify-center ${
           isFullscreen
-            ? 'top-[max(8px,env(safe-area-inset-top))]'
-            : 'top-[calc(max(8px,env(safe-area-inset-top))+54px)] sm:top-[64px]'
+            ? 'top-[max(8px,env(safe-area-inset-top))] pl-2.5'
+            : 'top-[max(8px,env(safe-area-inset-top))] pl-[84px] md:top-[64px] md:pl-5'
         }`}
       >
         <div

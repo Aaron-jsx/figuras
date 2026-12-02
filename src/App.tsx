@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { Box, Compass, Layers } from 'lucide-react';
+import { Box, Check, Compass, Layers, Menu, X } from 'lucide-react';
 import { LessCadWorkspace } from './components/LessCadWorkspace';
 import { MaquetasWorkspace } from './components/MaquetasWorkspace';
 import { PlatonicWorkspace } from './components/PlatonicWorkspace';
@@ -68,9 +68,11 @@ function LessCadMark() {
 export default function App() {
   const [section, setSection] = useState<WorkspaceSection>('cad');
   const [chromeHidden, setChromeHidden] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   const handleSelectSection = useCallback((next: WorkspaceSection) => {
     setChromeHidden(false);
+    setMobileMenuOpen(false);
     setSection(next);
   }, []);
 
@@ -80,68 +82,133 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="relative h-[100dvh] w-full overflow-hidden bg-[#F1F4F8] text-[#0B0F19]">
-        {/* Detached Floating Architectural Header */}
+        {/* Detached Floating Architectural Header (Compact Hamburger on Mobile, Full Pill on Desktop) */}
         {!chromeHidden && (
-          <header
-            aria-label="Navegación principal de LessCAD"
-            className="pointer-events-none fixed inset-x-0 top-[max(8px,env(safe-area-inset-top))] z-40 flex justify-center px-2.5 sm:top-3 sm:px-5"
-          >
-            <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-2xl border border-slate-900/12 bg-white/95 px-2 py-1 shadow-[0_10px_30px_rgba(15,23,42,0.10)] sm:gap-2.5 sm:px-2.5">
-              <div className="flex shrink-0 items-center gap-2 pl-0.5 pr-1">
-                <LessCadMark />
-                <div className="hidden leading-none sm:block">
-                  <span className="block text-[13px] font-extrabold tracking-tight text-[#0B0F19]">
-                    LessCAD
-                  </span>
-                  <span className="mt-0.5 block font-mono-tabular text-[9px] font-medium tracking-wide text-slate-500">
-                    GEOMETRÍA · 3D
-                  </span>
-                </div>
-              </div>
-
-              <div className="h-5 w-px shrink-0 bg-slate-900/10" aria-hidden="true" />
-
-              <nav
-                aria-label="Espacios de trabajo de LessCAD"
-                className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl bg-slate-100/90 p-0.5 sm:gap-1"
+          <>
+            {/* Mobile Compact Hamburger Trigger (saves vertical space for canvas) */}
+            <div className="fixed top-[max(8px,env(safe-area-inset-top))] left-2.5 z-40 md:hidden">
+              <button
+                type="button"
+                aria-label={mobileMenuOpen ? 'Cerrar menú principal' : 'Abrir menú principal'}
+                aria-expanded={mobileMenuOpen}
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                className="tactile-btn flex h-[42px] items-center gap-1.5 rounded-2xl border border-slate-900/12 bg-white/95 px-2 shadow-[0_10px_28px_rgba(15,23,42,0.12)] backdrop-blur-md"
               >
-                {SECTIONS.map((item) => {
-                  const Icon = item.icon;
-                  const active = section === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid={`nav-${item.id}`}
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => handleSelectSection(item.id)}
-                      className={`tactile-btn relative inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 text-[11px] font-semibold whitespace-nowrap sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
-                        active
-                          ? 'text-white'
-                          : 'text-slate-700 hover:bg-white/80'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="nav-active-pill"
-                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                          className="absolute inset-0 rounded-[10px] bg-[#0B0F19] shadow-sm"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                      <span className="relative z-10 hidden sm:inline">{item.label}</span>
-                      <span className="relative z-10 sm:hidden">{item.mobileLabel}</span>
-                    </button>
-                  );
-                })}
-              </nav>
+                <LessCadMark />
+                {mobileMenuOpen ? (
+                  <X className="h-4 w-4 text-[#0B0F19]" />
+                ) : (
+                  <Menu className="h-4 w-4 text-[#0B0F19]" />
+                )}
+              </button>
 
-              <span className="hidden shrink-0 rounded-lg border border-slate-900/10 bg-[#F8FAFC] px-2 py-1 font-mono-tabular text-[10px] font-semibold text-slate-600 lg:inline-flex">
-                {activeMeta.tag}
-              </span>
+              <AnimatePresence>
+                {mobileMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, transform: 'translate3d(0, -6px, 0) scale(0.97)' }}
+                    animate={{ opacity: 1, transform: 'translate3d(0, 0px, 0) scale(1)' }}
+                    exit={{ opacity: 0, transform: 'translate3d(0, -6px, 0) scale(0.97)' }}
+                    transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                    className="mt-2 w-[240px] rounded-2xl border border-slate-900/12 bg-white/98 p-1.5 shadow-2xl backdrop-blur-md"
+                  >
+                    <div className="px-2.5 py-1.5">
+                      <p className="text-xs font-extrabold tracking-tight text-[#0B0F19]">
+                        LessCAD
+                      </p>
+                      <p className="font-mono-tabular text-[10px] text-slate-500">
+                        Espacios de trabajo
+                      </p>
+                    </div>
+                    <div className="space-y-1 pt-1">
+                      {SECTIONS.map((item) => {
+                        const Icon = item.icon;
+                        const active = section === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectSection(item.id)}
+                            className={`tactile-btn flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-xs font-semibold ${
+                              active
+                                ? 'bg-[#0B0F19] text-white'
+                                : 'text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                              <span>{item.label}</span>
+                            </span>
+                            {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
-          </header>
+
+            {/* Desktop Centered Navigation Pill */}
+            <header
+              aria-label="Navegación principal de LessCAD"
+              className="pointer-events-none fixed inset-x-0 top-3 z-40 hidden justify-center px-5 md:flex"
+            >
+              <div className="pointer-events-auto flex max-w-full items-center gap-2.5 rounded-2xl border border-slate-900/12 bg-white/95 px-2.5 py-1 shadow-[0_10px_30px_rgba(15,23,42,0.10)]">
+                <div className="flex shrink-0 items-center gap-2 pl-0.5 pr-1">
+                  <LessCadMark />
+                  <div className="leading-none">
+                    <span className="block text-[13px] font-extrabold tracking-tight text-[#0B0F19]">
+                      LessCAD
+                    </span>
+                    <span className="mt-0.5 block font-mono-tabular text-[9px] font-medium tracking-wide text-slate-500">
+                      GEOMETRÍA · 3D
+                    </span>
+                  </div>
+                </div>
+
+                <div className="h-5 w-px shrink-0 bg-slate-900/10" aria-hidden="true" />
+
+                <nav
+                  aria-label="Espacios de trabajo de LessCAD"
+                  className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl bg-slate-100/90 p-0.5"
+                >
+                  {SECTIONS.map((item) => {
+                    const Icon = item.icon;
+                    const active = section === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`nav-${item.id}`}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => handleSelectSection(item.id)}
+                        className={`tactile-btn relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[10px] px-3.5 text-xs font-semibold whitespace-nowrap ${
+                          active
+                            ? 'text-white'
+                            : 'text-slate-700 hover:bg-white/80'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="nav-active-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                            className="absolute inset-0 rounded-[10px] bg-[#0B0F19] shadow-sm"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                        <span className="relative z-10">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                <span className="hidden shrink-0 rounded-lg border border-slate-900/10 bg-[#F8FAFC] px-2 py-1 font-mono-tabular text-[10px] font-semibold text-slate-600 lg:inline-flex">
+                  {activeMeta.tag}
+                </span>
+              </div>
+            </header>
+          </>
         )}
 
         {/* Active Workspace */}

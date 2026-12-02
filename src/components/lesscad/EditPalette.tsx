@@ -118,7 +118,7 @@ export function EditPalette({
         )}
 
         <div
-          className={`pointer-events-auto no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border p-1 shadow-xl ${surface}`}
+          className={`pointer-events-auto no-scrollbar flex max-w-[96vw] items-center gap-1 overflow-x-auto rounded-2xl border p-1 shadow-xl backdrop-blur-md ${surface}`}
         >
           {DRAW_TOOLS.map((tool) => {
             const Icon = tool.icon;
@@ -128,10 +128,10 @@ export function EditPalette({
                 type="button"
                 onClick={() => onRunCommand(tool.id)}
                 title={tool.label}
-                className="tactile-btn flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold hover:bg-current/8"
+                className="tactile-btn flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold hover:bg-current/8"
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-                <span className="hidden md:inline">{tool.label}</span>
+                <span>{tool.label}</span>
               </button>
             );
           })}
@@ -146,10 +146,10 @@ export function EditPalette({
                 type="button"
                 onClick={() => onRunCommand(tool.id)}
                 title={tool.label}
-                className="tactile-btn flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold hover:bg-current/8"
+                className="tactile-btn flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold hover:bg-current/8"
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-                <span className="hidden lg:inline">{tool.label}</span>
+                <span>{tool.label}</span>
               </button>
             );
           })}
@@ -160,12 +160,12 @@ export function EditPalette({
             type="button"
             onClick={() => setShowCli((v) => !v)}
             title="Línea de comandos"
-            className={`tactile-btn flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold ${
+            className={`tactile-btn flex min-h-[42px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold ${
               showCli ? 'bg-blue-600 text-white' : 'hover:bg-current/8'
             }`}
           >
             <Terminal className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">CLI</span>
+            <span>CLI</span>
           </button>
         </div>
       </div>

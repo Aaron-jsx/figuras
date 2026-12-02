@@ -62,11 +62,31 @@ const STAGE_LABELS: Record<VisionPipelineStage, string> = {
 };
 
 const MODE_OPTIONS: Array<{ id: VisionSearchMode; label: string; desc: string }> = [
-  { id: 'auto', label: 'Automático', desc: 'Geometría + OCR' },
-  { id: 'document', label: 'Documento', desc: 'Lámina completa' },
-  { id: 'figure', label: 'Figura', desc: 'Solo construcción' },
-  { id: 'text', label: 'Texto', desc: 'Título / número' },
-  { id: 'compare', label: 'Comparar', desc: 'Superposición AR' },
+  {
+    id: 'auto',
+    label: 'Automático',
+    desc: 'Combina el dibujo completo con lectura OCR del título y número de lámina.',
+  },
+  {
+    id: 'document',
+    label: 'Documento',
+    desc: 'Para láminas completas: detecta las 4 esquinas del papel y corrige perspectiva.',
+  },
+  {
+    id: 'figure',
+    label: 'Figura',
+    desc: 'Para dibujos hechos a mano o parciales: busca solo la figura geométrica central.',
+  },
+  {
+    id: 'text',
+    label: 'Texto',
+    desc: 'Lee el título o número (ej. LAMINA 28) con OCR local cuando las líneas son tenues.',
+  },
+  {
+    id: 'compare',
+    label: 'Comparar',
+    desc: 'Superpone el plano DWG original encima del papel para revisar tu dibujo.',
+  },
 ];
 
 export function LessCadVisionModal({
@@ -764,25 +784,39 @@ export function LessCadVisionModal({
 
         {/* Mode Selector + Shutter / Result Panel */}
         <div className="relative z-20 border-t border-white/12 bg-zinc-950 p-3 pb-[max(14px,env(safe-area-inset-bottom))]">
-          {/* 5 Modes */}
-          <div className="no-scrollbar mb-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
-            {MODE_OPTIONS.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setMode(m.id);
-                  trackerRef.current.reset();
-                }}
-                className={`shrink-0 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
-                  mode === m.id
-                    ? 'bg-amber-500 text-black'
-                    : 'bg-white/8 text-white/75 hover:bg-white/15'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+          {/* 5 Modes + Active Mode Explanation */}
+          <div className="mb-2.5 space-y-1.5">
+            <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
+              {MODE_OPTIONS.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setMode(m.id);
+                    trackerRef.current.reset();
+                    if (frozenPhotoUrl) {
+                      const img = new Image();
+                      img.onload = () => {
+                        processSource(img);
+                        processSource(img);
+                        processSource(img);
+                      };
+                      img.src = frozenPhotoUrl;
+                    }
+                  }}
+                  className={`shrink-0 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    mode === m.id
+                      ? 'bg-amber-500 text-black'
+                      : 'bg-white/8 text-white/75 hover:bg-white/15'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-white/60">
+              {MODE_OPTIONS.find((m) => m.id === mode)?.desc}
+            </p>
           </div>
 
           {result?.confirmedEntry ? (

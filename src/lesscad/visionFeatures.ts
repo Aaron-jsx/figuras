@@ -242,8 +242,7 @@ export function analyzeCameraFrame(
   const quadW = Math.hypot(tr.x - tl.x, tr.y - tl.y);
   const quadH = Math.hypot(bl.x - tl.x, bl.y - tl.y);
   const quadValid =
-    paperRatio > 0.16 &&
-    paperRatio < 0.94 &&
+    paperRatio > 0.14 &&
     quadW > w * 0.25 &&
     quadH > h * 0.2;
 
@@ -551,7 +550,8 @@ export function extractRectifiedDescriptor(
   }
 
   const meanMag = magTotal / (w * h);
-  const edgeThresh = Math.max(24, meanMag * 1.15);
+  // Lower adaptive threshold so faint pencil construction lines on paper are preserved
+  const edgeThresh = Math.max(12, meanMag * 0.85);
 
   for (let y = 2; y < h - 2; y++) {
     const er = Math.min(EDGE_GRID_ROWS - 1, Math.floor(y / cellH));
@@ -577,6 +577,17 @@ export function extractRectifiedDescriptor(
     densityGrid,
     sharpness: Math.round((lapSum / Math.max(1, lapCount)) * 10) / 10,
   };
+}
+
+export function rotateGray90CW(src: Uint8Array, w: number, h: number): Uint8Array {
+  const dst = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // (x, y) -> (h - 1 - y, x) in (h x w)
+      dst[x * h + (h - 1 - y)] = src[y * w + x];
+    }
+  }
+  return dst;
 }
 
 export function rotateDescriptor180(desc: VisionDescriptor): VisionDescriptor {

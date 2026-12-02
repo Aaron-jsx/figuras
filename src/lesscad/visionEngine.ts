@@ -5,6 +5,7 @@ import {
   extractRectifiedDescriptor,
   type Point2D,
   rotateDescriptor180,
+  rotateGray90CW,
   VISION_RECT_H,
   VISION_RECT_W,
   type VisionDescriptor,
@@ -109,9 +110,11 @@ export function matchDescriptorAgainstCatalog(
   desc: VisionDescriptor,
   catalog: VisionCatalogEntry[],
   ocrTokens: string[] = [],
-  mode: VisionSearchMode = 'auto'
+  mode: VisionSearchMode = 'auto',
+  desc90?: VisionDescriptor | null
 ): VisionCandidate[] {
   const desc180 = rotateDescriptor180(desc);
+  const desc270 = desc90 ? rotateDescriptor180(desc90) : null;
   const normTokens = ocrTokens
     .map((t) =>
       t
@@ -138,9 +141,18 @@ export function matchDescriptorAgainstCatalog(
       const s180 =
         edgeWeight * cosineDot(desc180.edgeGrid, entry.edgeGrid) +
         densWeight * cosineDot(desc180.densityGrid, entry.densityGrid);
+      const s90 = desc90
+        ? edgeWeight * cosineDot(desc90.edgeGrid, entry.edgeGrid) +
+          densWeight * cosineDot(desc90.densityGrid, entry.densityGrid)
+        : 0;
+      const s270 = desc270
+        ? edgeWeight * cosineDot(desc270.edgeGrid, entry.edgeGrid) +
+          densWeight * cosineDot(desc270.densityGrid, entry.densityGrid)
+        : 0;
 
-      rotated180 = s180 > s0;
-      visualScore = rotated180 ? s180 : s0;
+      const bestSide = Math.max(s0, s180, s90, s270);
+      rotated180 = bestSide === s180 || bestSide === s270;
+      visualScore = bestSide;
     }
 
     const matchedTokens: string[] = [];
@@ -295,7 +307,32 @@ export class VisionTemporalTracker {
       VISION_RECT_H
     );
     const desc = extractRectifiedDescriptor(rectified, VISION_RECT_W, VISION_RECT_H);
-    const topCandidates = matchDescriptorAgainstCatalog(desc, catalog, ocrTokens, mode);
+
+    // Also evaluate 90°/270° rotated orientation for portrait phone captures
+    const rotGray = rotateGray90CW(grayFrame, frameW, frameH);
+    const rotQuadPx: [Point2D, Point2D, Point2D, Point2D] = [
+      { x: frameH - 1 - quadPx[3].y, y: quadPx[3].x },
+      { x: frameH - 1 - quadPx[0].y, y: quadPx[0].x },
+      { x: frameH - 1 - quadPx[1].y, y: quadPx[1].x },
+      { x: frameH - 1 - quadPx[2].y, y: quadPx[2].x },
+    ];
+    const rectified90 = warpGrayscaleRectified(
+      rotGray,
+      frameH,
+      frameW,
+      rotQuadPx,
+      VISION_RECT_W,
+      VISION_RECT_H
+    );
+    const desc90 = extractRectifiedDescriptor(rectified90, VISION_RECT_W, VISION_RECT_H);
+
+    const topCandidates = matchDescriptorAgainstCatalog(
+      desc,
+      catalog,
+      ocrTokens,
+      mode,
+      desc90
+    );
     const best = topCandidates[0];
     const second = topCandidates[1];
 

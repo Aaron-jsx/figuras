@@ -29,11 +29,9 @@ export type CalcoCategory =
 
 export type CalcoStagePreset = 'all' | 'step1' | 'step2' | 'step3';
 
-export type CalcoDrawable =
+export type CalcoDrawable = (
   | {
       kind: 'line';
-      category: CalcoCategory;
-      layer: string;
       x1: number;
       y1: number;
       x2: number;
@@ -41,23 +39,17 @@ export type CalcoDrawable =
     }
   | {
       kind: 'polyline';
-      category: CalcoCategory;
-      layer: string;
       points: Array<{ x: number; y: number }>;
       closed: boolean;
     }
   | {
       kind: 'circle';
-      category: CalcoCategory;
-      layer: string;
       cx: number;
       cy: number;
       r: number;
     }
   | {
       kind: 'arc';
-      category: CalcoCategory;
-      layer: string;
       cx: number;
       cy: number;
       r: number;
@@ -66,8 +58,6 @@ export type CalcoDrawable =
     }
   | {
       kind: 'ellipse';
-      category: CalcoCategory;
-      layer: string;
       cx: number;
       cy: number;
       rx: number;
@@ -78,14 +68,17 @@ export type CalcoDrawable =
     }
   | {
       kind: 'text';
-      category: CalcoCategory;
-      layer: string;
       x: number;
       y: number;
       height: number;
       rotation: number;
       text: string;
-    };
+    }
+) & {
+  category: CalcoCategory;
+  layer: string;
+  color?: string;
+};
 
 export interface CalcoLayerInfo {
   name: string;
@@ -441,6 +434,30 @@ function composeMatrix(parent: Matrix2D, child: Matrix2D): Matrix2D {
   };
 }
 
+const ACI_COLORS: Record<number, string> = {
+  1: '#EF4444',
+  2: '#D97706',
+  3: '#16A34A',
+  4: '#0891B2',
+  5: '#2563EB',
+  6: '#C026D3',
+  7: '#111827',
+  8: '#64748B',
+  9: '#94A3B8',
+};
+
+function resolveEntityColor(
+  entity: AcDbEntity,
+  layer: string,
+  layerColors: Map<string, string>
+): string {
+  const aci = entity.color?.colorIndex;
+  if (aci && aci !== 256 && aci !== 0 && ACI_COLORS[aci]) {
+    return ACI_COLORS[aci];
+  }
+  return layerColors.get(layer) ?? '#111827';
+}
+
 // Per-exercise extracted geometry cache (keyed by id + bounds)
 const calcoSceneCache = new Map<string, CalcoSceneData>();
 const calcoThumbCache = new Map<string, string>();
@@ -507,11 +524,29 @@ export function extractCalcoScene(
     }
   };
 
+  const layerColors = new Map<string, string>();
+  try {
+    const lt = db.tables.layerTable;
+    if (lt) {
+      for (const l of lt.newIterator() as Iterable<{ name?: string; color?: { colorIndex?: number } }>) {
+        if (l.name) {
+          const ci = l.color?.colorIndex;
+          layerColors.set(l.name, ci && ACI_COLORS[ci] ? ACI_COLORS[ci] : '#111827');
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
   const targetBounds = regionBounds ?? null;
   // Tight tolerance (0.08 DWG units) so neighboring sheets NEVER leak in
   const tightPad = 0.08;
 
-  const pushDrawable = (d: CalcoDrawable) => {
+  const pushDrawable = (d: CalcoDrawable, ent?: AcDbEntity) => {
+    if (ent && !d.color) {
+      d.color = resolveEntityColor(ent, d.layer, layerColors);
+    }
     drawables.push(d);
     categoryCounts[d.category]++;
     layerMap.set(d.layer, (layerMap.get(d.layer) ?? 0) + 1);
@@ -519,6 +554,9 @@ export function extractCalcoScene(
 
   const processEntity = (entity: AcDbEntity, mat: Matrix2D, depth: number, inheritedLayer?: string) => {
     const layer = (entity.layer && entity.layer !== '0' ? entity.layer : inheritedLayer) || entity.layer || '0';
+    const currentEntityColor = resolveEntityColor(entity, layer, layerColors);
+    const emit = (d: CalcoDrawable): void =>
+      pushDrawable({ ...d, color: d.color ?? currentEntityColor });
 
     if (mat === IDENTITY_MATRIX && targetBounds) {
       try {
@@ -604,7 +642,7 @@ export function extractCalcoScene(
         category = 'marco';
       }
 
-      pushDrawable({
+      emit({
         kind: 'line',
         category,
         layer,
@@ -668,7 +706,7 @@ export function extractCalcoScene(
             const b = pts[(i + 1) % pts.length];
             const clipped = clipLineToBox(a.x, a.y, b.x, b.y, targetBounds, tightPad);
             if (clipped && Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) > 1e-4) {
-              pushDrawable({
+              emit({
                 kind: 'line',
                 category,
                 layer,
@@ -690,7 +728,7 @@ export function extractCalcoScene(
       }
 
       for (const p of pts) expandAll(p.x, p.y, category);
-      pushDrawable({
+      emit({
         kind: 'polyline',
         category,
         layer,
@@ -720,7 +758,7 @@ export function extractCalcoScene(
       }
       if (pts.length < 2) return;
       for (const p of pts) expandAll(p.x, p.y, category);
-      pushDrawable({
+      emit({
         kind: 'polyline',
         category,
         layer,
@@ -747,7 +785,7 @@ export function extractCalcoScene(
         if (!anyInside) return;
       }
       for (const p of pts) expandAll(p.x, p.y, category);
-      pushDrawable({
+      emit({
         kind: 'polyline',
         category,
         layer,
@@ -764,7 +802,7 @@ export function extractCalcoScene(
       if (targetBounds && !pointInsideBox(c.x, c.y, targetBounds, Math.min(r * 0.35, 2))) {
         return;
       }
-      pushDrawable({ kind: 'circle', category, layer, cx: c.x, cy: c.y, r });
+      emit({ kind: 'circle', category, layer, cx: c.x, cy: c.y, r });
       expandAll(c.x - r, c.y - r, category);
       expandAll(c.x + r, c.y + r, category);
       return;
@@ -777,7 +815,7 @@ export function extractCalcoScene(
       if (targetBounds && !pointInsideBox(c.x, c.y, targetBounds, Math.min(r * 0.35, 2))) {
         return;
       }
-      pushDrawable({
+      emit({
         kind: 'arc',
         category,
         layer,
@@ -812,7 +850,7 @@ export function extractCalcoScene(
       if (targetBounds && !pointInsideBox(c.x, c.y, targetBounds, Math.min(Math.max(rx, ry) * 0.35, 2))) {
         return;
       }
-      pushDrawable({
+      emit({
         kind: 'ellipse',
         category,
         layer,
@@ -847,7 +885,7 @@ export function extractCalcoScene(
       const end = { x: bp.x + dir.x * far, y: bp.y + dir.y * far };
       const clipped = clipLineToBox(start.x, start.y, end.x, end.y, targetBounds, tightPad);
       if (clipped) {
-        pushDrawable({
+        emit({
           kind: 'line',
           category: 'auxiliar',
           layer,
@@ -865,7 +903,7 @@ export function extractCalcoScene(
       if (!txt) return;
       const p = transformPoint(entity.position, mat);
       if (targetBounds && !pointInsideBox(p.x, p.y, targetBounds, 0.25)) return;
-      pushDrawable({
+      emit({
         kind: 'text',
         category,
         layer,
@@ -884,7 +922,7 @@ export function extractCalcoScene(
       if (!txt) return;
       const p = transformPoint(entity.location, mat);
       if (targetBounds && !pointInsideBox(p.x, p.y, targetBounds, 0.25)) return;
-      pushDrawable({
+      emit({
         kind: 'text',
         category,
         layer,

@@ -1508,25 +1508,24 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 <span className="hidden sm:inline">Medir</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  setMeasureMenuOpen(false);
-                  const activeEx = exercises.find((e) => e.id === activeExerciseId);
-                  if (activeEx) {
-                    openCalcoWithBounds(`${activeEx.code} · ${activeEx.title}`, activeEx.bounds);
-                  } else {
-                    const vb = lessCadEngine.getCurrentViewBox();
-                    openCalcoWithBounds(displayTitle, vb);
-                  }
-                }}
-                title="Abrir en Modo Calco (mesa de luz)"
-                className="tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/12 px-2 text-xs font-bold text-amber-700 hover:bg-amber-500/20 sm:min-w-[44px] sm:px-2.5"
-              >
-                <SunMedium className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Calco</span>
-              </button>
+              {activeExerciseId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setMeasureMenuOpen(false);
+                    const activeEx = exercises.find((e) => e.id === activeExerciseId);
+                    if (activeEx) {
+                      openCalcoWithBounds(`${activeEx.code} · ${activeEx.title}`, activeEx.bounds, activeEx.id);
+                    }
+                  }}
+                  title="Calcar la lámina seleccionada"
+                  className="tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/12 px-2 text-xs font-bold text-amber-700 hover:bg-amber-500/20 sm:min-w-[44px] sm:px-2.5"
+                >
+                  <SunMedium className="h-4 w-4 shrink-0" />
+                  <span className="hidden sm:inline">Calcar</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1671,7 +1670,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           setPdfModalOpen(true);
         }}
         onOpenInCalco={(ex) =>
-          openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds)
+          openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds, ex.id)
         }
       />
 

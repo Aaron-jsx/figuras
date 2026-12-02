@@ -15,6 +15,7 @@ export interface CalcoRenderStyle {
   distinguishAux: boolean;
   contrastPct: number;
   invertColors: boolean;
+  useOriginalColors?: boolean;
   showAlignmentGuides: boolean;
   paperMarginCm: { widthCm: number; heightCm: number } | null;
   pxPerCm: number;
@@ -38,6 +39,7 @@ export interface CalcoPerfMetrics {
 interface CompiledBucket {
   category: CalcoCategory;
   layer: string;
+  color: string;
   path: Path2D;
 }
 
@@ -116,11 +118,11 @@ export class CalcoLightTableRenderer {
     const bucketMap = new Map<string, CompiledBucket>();
     const texts: Array<Extract<CalcoDrawable, { kind: 'text' }>> = [];
 
-    const getBucket = (category: CalcoCategory, layer: string): Path2D => {
-      const key = `${category}\0${layer}`;
+    const getBucket = (category: CalcoCategory, layer: string, color: string): Path2D => {
+      const key = `${category}\0${layer}\0${color}`;
       let b = bucketMap.get(key);
       if (!b) {
-        b = { category, layer, path: new Path2D() };
+        b = { category, layer, color, path: new Path2D() };
         bucketMap.set(key, b);
       }
       return b.path;
@@ -131,7 +133,7 @@ export class CalcoLightTableRenderer {
         texts.push(d);
         continue;
       }
-      const p = getBucket(d.category, d.layer);
+      const p = getBucket(d.category, d.layer, d.color ?? '#111827');
       if (d.kind === 'line') {
         p.moveTo(d.x1, d.y1);
         p.lineTo(d.x2, d.y2);
@@ -364,15 +366,21 @@ export class CalcoLightTableRenderer {
       if (!this.style.visibleCats[bucket.category]) continue;
       if (this.style.hiddenLayers.has(bucket.layer)) continue;
 
-      if (bucket.category === 'auxiliar' && this.style.distinguishAux) {
-        ctx.strokeStyle = `rgba(${inkRgb}, ${auxAlpha})`;
-        ctx.lineWidth = baseAuxW;
+      const isAux = bucket.category === 'auxiliar' && this.style.distinguishAux;
+      ctx.lineWidth = isAux ? baseAuxW : basePrincipalW;
+
+      if (this.style.useOriginalColors && !this.style.invertColors) {
+        ctx.globalAlpha = isAux ? auxAlpha : alpha;
+        ctx.strokeStyle = bucket.color;
       } else {
-        ctx.strokeStyle = `rgba(${inkRgb}, ${alpha})`;
-        ctx.lineWidth = basePrincipalW;
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = isAux
+          ? `rgba(${inkRgb}, ${auxAlpha})`
+          : `rgba(${inkRgb}, ${alpha})`;
       }
       ctx.stroke(bucket.path);
     }
+    ctx.globalAlpha = 1;
 
     // Texts with LOD + frustum culling
     if (this.style.visibleCats.textos && this.texts.length > 0) {

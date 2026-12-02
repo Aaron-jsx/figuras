@@ -1,7 +1,8 @@
 import { acexPdfCreateGlyphProvider } from '@mlightcad/cad-pdf-core';
 import { AcDbDatabase } from '@mlightcad/data-model';
 import { type AcPdfExportOptions, exportDatabaseToPdf } from '@mlightcad/pdf-renderer';
-import { PDFDocument, PageSizes, rgb, StandardFonts } from 'pdf-lib';
+import { degrees, PDFDocument, PageSizes, rgb, StandardFonts } from 'pdf-lib';
+import { extractCalcoScene } from './calcoModel';
 import type { MeasurementRecord } from './measurements';
 import type {
   CadLayoutInfo,
@@ -156,42 +157,171 @@ export async function generateVectorPdf(
     return bytes;
   }
 
-  // 2. Individual exercises (single or multi-page)
+function hexToPdfRgb(hex?: string) {
+  if (!hex || !hex.startsWith('#') || (hex.length !== 7 && hex.length !== 4)) {
+    return rgb(0.07, 0.09, 0.15);
+  }
+  const full =
+    hex.length === 4
+      ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
+      : hex;
+  const r = Number.parseInt(full.slice(1, 3), 16) / 255;
+  const g = Number.parseInt(full.slice(3, 5), 16) / 255;
+  const b = Number.parseInt(full.slice(5, 7), 16) / 255;
+  // Avoid invisible pure white on white paper
+  if (r > 0.92 && g > 0.92 && b > 0.92) return rgb(0.07, 0.09, 0.15);
+  return rgb(r, g, b);
+}
+
+function sanitizePdfText(raw: string): string {
+  // Standard Helvetica WinAnsi supports Latin-1; replace rare symbols cleanly
+  return raw.replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ');
+}
+
+  // 2. Individual exercises (100% independent vector pages from each sheet's own geometry)
   if (config.scope === 'exercises') {
     const chosen = exercises.filter((ex) => config.selectedExerciseIds.includes(ex.id));
     if (chosen.length === 0) {
       throw new Error('Selecciona al menos un ejercicio o lámina para exportar.');
     }
-    const pages: Uint8Array[] = [];
+
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.setTitle(title);
+    pdfDoc.setProducer('LessCAD Independent Vector PDF Engine');
+    pdfDoc.setCreator('LessCAD');
+    const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
     for (let i = 0; i < chosen.length; i++) {
       const ex = chosen[i];
       onProgress?.(
-        Math.round(10 + ((i + 0.5) / chosen.length) * 80),
-        `Generando página ${i + 1}/${chosen.length}: ${ex.code}…`
+        Math.round(10 + ((i + 0.5) / chosen.length) * 85),
+        `Generando página vectorial ${i + 1}/${chosen.length}: ${ex.code}…`
       );
+
+      const scene = extractCalcoScene(db, `${ex.code} · ${ex.title}`, ex.bounds, ex.id);
+      const bw = Math.max(1, ex.bounds.maxX - ex.bounds.minX);
+      const bh = Math.max(1, ex.bounds.maxY - ex.bounds.minY);
+
       const paper = resolvePaperMm(config.paperSize, config.orientation, ex.bounds);
-      const fitBox = getScaleAdjustmentFitBox(
-        ex.bounds,
-        paper,
-        config.marginMm,
-        config.scalePreset
-      );
-      const pageBytes = await exportDatabaseToPdf(db, {
-        ...baseOpts,
-        blockId: modelBtrId,
-        paper,
-        fit: 'current',
-        fitBox: {
-          min: { x: fitBox.minX, y: fitBox.minY },
-          max: { x: fitBox.maxX, y: fitBox.maxY },
-        },
-      });
-      pages.push(pageBytes);
+      const pageWmm = paper === 'extents' ? bw + config.marginMm * 2 : paper.widthMm;
+      const pageHmm = paper === 'extents' ? bh + config.marginMm * 2 : paper.heightMm;
+
+      const pageW = pageWmm * MM_TO_PT;
+      const pageH = pageHmm * MM_TO_PT;
+      const page = pdfDoc.addPage([pageW, pageH]);
+
+      const marginPt = config.marginMm * MM_TO_PT;
+      const availW = Math.max(20, pageW - marginPt * 2);
+      const availH = Math.max(20, pageH - marginPt * 2);
+
+      const ptPerUnit =
+        config.scalePreset === 'fit' || paper === 'extents'
+          ? Math.min(availW / bw, availH / bh)
+          : SCALE_FACTORS[config.scalePreset] * MM_TO_PT;
+
+      const worldCx = (ex.bounds.minX + ex.bounds.maxX) / 2;
+      const worldCy = (ex.bounds.minY + ex.bounds.maxY) / 2;
+      const toX = (wx: number) => pageW / 2 + (wx - worldCx) * ptPerUnit;
+      const toY = (wy: number) => pageH / 2 + (wy - worldCy) * ptPerUnit;
+
+      const mono = config.colorMode === 'monochrome';
+      const black = rgb(0, 0, 0);
+
+      for (const d of scene.drawables) {
+        const strokeColor = mono ? black : hexToPdfRgb(d.color);
+        const thickness = d.category === 'auxiliar' ? 0.35 : 0.65;
+
+        if (d.kind === 'line') {
+          page.drawLine({
+            start: { x: toX(d.x1), y: toY(d.y1) },
+            end: { x: toX(d.x2), y: toY(d.y2) },
+            thickness,
+            color: strokeColor,
+          });
+        } else if (d.kind === 'polyline' && d.points.length >= 2) {
+          const count = d.closed ? d.points.length : d.points.length - 1;
+          for (let j = 0; j < count; j++) {
+            const p1 = d.points[j];
+            const p2 = d.points[(j + 1) % d.points.length];
+            page.drawLine({
+              start: { x: toX(p1.x), y: toY(p1.y) },
+              end: { x: toX(p2.x), y: toY(p2.y) },
+              thickness,
+              color: strokeColor,
+            });
+          }
+        } else if (d.kind === 'circle' && d.r > 0) {
+          page.drawCircle({
+            x: toX(d.cx),
+            y: toY(d.cy),
+            size: d.r * ptPerUnit,
+            borderColor: strokeColor,
+            borderWidth: thickness,
+          });
+        } else if (d.kind === 'arc' && d.r > 0) {
+          let sweep = d.endAngle - d.startAngle;
+          if (sweep <= 0) sweep += Math.PI * 2;
+          const steps = Math.max(8, Math.min(48, Math.ceil((sweep / (Math.PI * 2)) * 36)));
+          for (let s = 0; s < steps; s++) {
+            const a1 = d.startAngle + (sweep * s) / steps;
+            const a2 = d.startAngle + (sweep * (s + 1)) / steps;
+            page.drawLine({
+              start: { x: toX(d.cx + d.r * Math.cos(a1)), y: toY(d.cy + d.r * Math.sin(a1)) },
+              end: { x: toX(d.cx + d.r * Math.cos(a2)), y: toY(d.cy + d.r * Math.sin(a2)) },
+              thickness,
+              color: strokeColor,
+            });
+          }
+        } else if (d.kind === 'ellipse') {
+          let sweep = d.endAngle - d.startAngle;
+          if (sweep <= 0) sweep += Math.PI * 2;
+          const steps = Math.max(12, Math.min(48, Math.ceil((sweep / (Math.PI * 2)) * 36)));
+          const cosR = Math.cos(d.rotation);
+          const sinR = Math.sin(d.rotation);
+          const ptAt = (a: number) => {
+            const lx = d.rx * Math.cos(a);
+            const ly = d.ry * Math.sin(a);
+            return {
+              x: toX(d.cx + lx * cosR - ly * sinR),
+              y: toY(d.cy + lx * sinR + ly * cosR),
+            };
+          };
+          for (let s = 0; s < steps; s++) {
+            const a1 = d.startAngle + (sweep * s) / steps;
+            const a2 = d.startAngle + (sweep * (s + 1)) / steps;
+            page.drawLine({
+              start: ptAt(a1),
+              end: ptAt(a2),
+              thickness,
+              color: strokeColor,
+            });
+          }
+        } else if (d.kind === 'text' && d.text) {
+          const fontSize = Math.max(3.5, Math.min(48, d.height * ptPerUnit));
+          page.drawText(sanitizePdfText(d.text), {
+            x: toX(d.x),
+            y: toY(d.y),
+            size: fontSize,
+            font,
+            color: strokeColor,
+            rotate: d.rotation ? degrees((d.rotation * 180) / Math.PI) : undefined,
+          });
+        }
+      }
+
+      if (config.includeTitleBlockMeta) {
+        page.drawText(sanitizePdfText(`${ex.code} · ${ex.title}`), {
+          x: marginPt,
+          y: Math.max(8, marginPt * 0.4),
+          size: 7.5,
+          font,
+          color: rgb(0.35, 0.38, 0.45),
+        });
+      }
     }
-    onProgress?.(95, 'Ensamblando documento PDF multipágina…');
-    const merged = await mergePdfPages(pages, title);
+
     onProgress?.(100, 'PDF listo');
-    return merged;
+    return pdfDoc.save({ useObjectStreams: true });
   }
 
   // 3. Original layouts (Presentaciones)

@@ -132,11 +132,15 @@ export function CalcoModeWorkspace({
     [exercises]
   );
 
-  // Locate initial group & sheet matching initialScene
+  // Locate initial group & sheet matching initialScene (strict ID match first, never substring match)
   const initialLocation = useMemo(() => {
     for (let g = 0; g < groups.length; g++) {
+      const sIdx = groups[g].sheets.findIndex((s) => s.id === initialScene.id);
+      if (sIdx >= 0) return { g, s: sIdx };
+    }
+    for (let g = 0; g < groups.length; g++) {
       const sIdx = groups[g].sheets.findIndex(
-        (s) => s.id === initialScene.id || initialScene.title.includes(s.code)
+        (s) => `${s.code} · ${s.title}` === initialScene.title
       );
       if (sIdx >= 0) return { g, s: sIdx };
     }
@@ -172,6 +176,7 @@ export function CalcoModeWorkspace({
   const [distinguishAux, setDistinguishAux] = useState(true);
   const [contrastPct, setContrastPct] = useState(100);
   const [invertColors, setInvertColors] = useState(false);
+  const [useOriginalColors, setUseOriginalColors] = useState(false);
   const [flipX, setFlipX] = useState(false);
   const [hideFrame, setHideFrame] = useState(false);
   const [autoRotateFit, setAutoRotateFit] = useState(false);
@@ -426,6 +431,7 @@ export function CalcoModeWorkspace({
       distinguishAux,
       contrastPct,
       invertColors,
+      useOriginalColors,
       showAlignmentGuides: showGuides,
       paperMarginCm: activePaper,
       pxPerCm: effectivePxPerCm,
@@ -444,6 +450,7 @@ export function CalcoModeWorkspace({
     distinguishAux,
     contrastPct,
     invertColors,
+    useOriginalColors,
     showGuides,
     activePaper,
     effectivePxPerCm,
@@ -1414,18 +1421,29 @@ export function CalcoModeWorkspace({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setUseOriginalColors((v) => !v)}
+                      className={`flex h-10 items-center justify-center gap-1 rounded-xl border text-[11px] font-bold ${
+                        useOriginalColors
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-black/15 hover:bg-black/5'
+                      }`}
+                    >
+                      {useOriginalColors ? 'Colores DWG' : 'Negro alto'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => setInvertColors((v) => !v)}
-                      className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+                      className={`flex h-10 items-center justify-center gap-1 rounded-xl border text-[11px] font-bold ${
                         invertColors
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-black/15 hover:bg-black/5'
                       }`}
                     >
                       <Contrast className="h-3.5 w-3.5" />
-                      {invertColors ? 'Fondo negro' : 'Invertir colores'}
+                      {invertColors ? 'Negro' : 'Invertir'}
                     </button>
                     <button
                       type="button"
@@ -1434,14 +1452,14 @@ export function CalcoModeWorkspace({
                         setFlipX(next);
                         rendererRef.current?.setCamera({ flipX: next });
                       }}
-                      className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+                      className={`flex h-10 items-center justify-center gap-1 rounded-xl border text-[11px] font-bold ${
                         flipX
                           ? 'border-blue-600 bg-blue-600 text-white'
                           : 'border-black/15 hover:bg-black/5'
                       }`}
                     >
                       <FlipHorizontal2 className="h-3.5 w-3.5" />
-                      Espejo horizontal
+                      Espejo
                     </button>
                   </div>
                 </div>

@@ -1,4 +1,11 @@
-import { AcDbDatabase, AcDbEntity, AcDbMText, AcDbPolyline, AcDbText } from '@mlightcad/data-model';
+import {
+  AcDbDatabase,
+  AcDbEntity,
+  AcDbLine,
+  AcDbMText,
+  AcDbPolyline,
+  AcDbText,
+} from '@mlightcad/data-model';
 import type { ExerciseSheet, WorldBox2D } from './types';
 
 interface TextSample {
@@ -6,6 +13,20 @@ interface TextSample {
   x: number;
   y: number;
   height: number;
+}
+
+interface HorizSeg {
+  x1: number;
+  x2: number;
+  y: number;
+  len: number;
+}
+
+interface VertSeg {
+  x: number;
+  y1: number;
+  y2: number;
+  len: number;
 }
 
 function cleanCadText(raw: string): string {
@@ -28,7 +49,7 @@ function getBoxArea(box: WorldBox2D): number {
   return Math.max(0, box.maxX - box.minX) * Math.max(0, box.maxY - box.minY);
 }
 
-function boxContainsPoint(box: WorldBox2D, x: number, y: number, pad = 2): boolean {
+function boxContainsPoint(box: WorldBox2D, x: number, y: number, pad = 1): boolean {
   return (
     x >= box.minX - pad &&
     x <= box.maxX + pad &&
@@ -42,9 +63,9 @@ function boxesOverlap(a: WorldBox2D, b: WorldBox2D): boolean {
 }
 
 /**
- * Detects individual architectural/descriptive geometry exercise sheets (Láminas)
- * inside Model Space by combining closed sheet frames (LWPOLYLINE) with nearby
- * sheet title texts (`LAMINA ...`, `VISTAS ...`, `EL CUBO ...`, etc.).
+ * Reconstructs exact rectangular sheet frames from 4-LINE borders (used in
+ * architectural descriptive geometry DWGs like 297x210 mm A4 sheets) as well
+ * as closed LWPOLYLINE borders.
  */
 export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
   const modelSpace = db.tables.blockTable.modelSpace;
@@ -52,11 +73,14 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
 
   const texts: TextSample[] = [];
   const candidateFrames: WorldBox2D[] = [];
+  const horizLines: HorizSeg[] = [];
+  const vertLines: VertSeg[] = [];
   const allEntities: Array<{ box: WorldBox2D; isText: boolean; isLongSpan: boolean }> = [];
 
   const iterator = modelSpace.newIterator();
   for (const entity of iterator as Iterable<AcDbEntity>) {
     const isText = entity instanceof AcDbText || entity instanceof AcDbMText;
+
     if (entity instanceof AcDbText) {
       const content = cleanCadText(entity.textString || '');
       if (content) {
@@ -79,12 +103,31 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
           height: entity.height || 5,
         });
       }
+    } else if (entity instanceof AcDbLine) {
+      const s = entity.startPoint;
+      const e = entity.endPoint;
+      const dx = Math.abs(e.x - s.x);
+      const dy = Math.abs(e.y - s.y);
+      if (dy < 0.15 && dx >= 120 && dx <= 3000) {
+        horizLines.push({
+          x1: Math.min(s.x, e.x),
+          x2: Math.max(s.x, e.x),
+          y: (s.y + e.y) / 2,
+          len: dx,
+        });
+      } else if (dx < 0.15 && dy >= 100 && dy <= 3000) {
+        vertLines.push({
+          x: (s.x + e.x) / 2,
+          y1: Math.min(s.y, e.y),
+          y2: Math.max(s.y, e.y),
+          len: dy,
+        });
+      }
     } else if (entity instanceof AcDbPolyline) {
       if (entity.numberOfVertices >= 4) {
         const ext = entity.geometricExtents;
         const w = ext.max.x - ext.min.x;
         const h = ext.max.y - ext.min.y;
-        // Sheet borders in architectural descriptive geometry drawings are typically 150..1200 units
         if (w >= 120 && h >= 100 && w <= 3000 && h <= 3000) {
           candidateFrames.push({
             minX: ext.min.x,
@@ -109,41 +152,114 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
             maxY: ext.max.y,
           },
           isText,
-          isLongSpan: ew > 115 && eh > 95,
+          isLongSpan: ew > 115 || eh > 95,
         });
       }
     } catch {
-      // Some entities might not expose geometricExtents
+      // Ignore entities without extents
     }
   }
 
-  // Deduplicate nested/overlapping frames (keep outer sheet border)
+  // Reconstruct exact LINE-based rectangles anchored by LAMINA texts
+  const laminaTexts = texts.filter((t) => /^(lamina|lámina)\s*[\dA-Za-z-]+/i.test(t.text));
+  const tol = 2.0;
+
+  for (const lt of laminaTexts) {
+    // Find bottom (or enclosing) horizontal border line near this LAMINA label
+    const bottomCandidates = horizLines
+      .filter(
+        (h) =>
+          h.y <= lt.y + 4 &&
+          lt.y - h.y <= 45 &&
+          lt.x >= h.x1 - 5 &&
+          lt.x <= h.x2 + 5
+      )
+      .sort((a, b) => b.len - a.len || a.y - b.y);
+
+    const bot = bottomCandidates[0];
+    if (!bot) continue;
+
+    // Find matching vertical border line at left or right edge
+    const vMatch = vertLines
+      .filter(
+        (v) =>
+          (Math.abs(v.x - bot.x1) < tol || Math.abs(v.x - bot.x2) < tol) &&
+          v.y1 - tol <= bot.y &&
+          v.y2 + tol >= bot.y
+      )
+      .sort((a, b) => b.len - a.len)[0];
+
+    if (vMatch) {
+      candidateFrames.push({
+        minX: bot.x1,
+        minY: vMatch.y1,
+        maxX: bot.x2,
+        maxY: vMatch.y2,
+      });
+    } else {
+      // Check if there is a top horizontal border line with matching x1..x2 above bot
+      const topMatch = horizLines
+        .filter(
+          (t) =>
+            t.y > bot.y + 100 &&
+            t.y <= bot.y + 600 &&
+            Math.abs(t.x1 - bot.x1) < tol &&
+            Math.abs(t.x2 - bot.x2) < tol
+        )
+        .sort((a, b) => b.y - a.y)[0];
+
+      if (topMatch) {
+        candidateFrames.push({
+          minX: bot.x1,
+          minY: bot.y,
+          maxX: bot.x2,
+          maxY: topMatch.y,
+        });
+      } else {
+        // Exact aspect fallback based on standard 297x210 proportion of bot.len
+        const estH = Math.round(bot.len * (210 / 297));
+        candidateFrames.push({
+          minX: bot.x1,
+          minY: bot.y,
+          maxX: bot.x2,
+          maxY: bot.y + estH,
+        });
+      }
+    }
+  }
+
+  // Deduplicate nested/overlapping frames (always keep outermost sheet border)
   const sortedFrames = [...candidateFrames].sort((a, b) => getBoxArea(b) - getBoxArea(a));
   const uniqueFrames: WorldBox2D[] = [];
   for (const frame of sortedFrames) {
     const isDuplicate = uniqueFrames.some((existing) => {
       if (!boxesOverlap(existing, frame)) return false;
-      const ix = Math.max(0, Math.min(existing.maxX, frame.maxX) - Math.max(existing.minX, frame.minX));
-      const iy = Math.max(0, Math.min(existing.maxY, frame.maxY) - Math.max(existing.minY, frame.minY));
+      const ix = Math.max(
+        0,
+        Math.min(existing.maxX, frame.maxX) - Math.max(existing.minX, frame.minX)
+      );
+      const iy = Math.max(
+        0,
+        Math.min(existing.maxY, frame.maxY) - Math.max(existing.minY, frame.minY)
+      );
       const overlapArea = ix * iy;
       const minArea = Math.min(getBoxArea(existing), getBoxArea(frame));
-      return minArea > 0 && overlapArea / minArea > 0.72;
+      return minArea > 0 && overlapArea / minArea > 0.55;
     });
     if (!isDuplicate) {
       uniqueFrames.push(frame);
     }
   }
 
-  // If frames were found, enrich each with its sheet label & title
   if (uniqueFrames.length > 0) {
     const sheets: ExerciseSheet[] = uniqueFrames.map((frame, idx) => {
-      const insideTexts = texts.filter((t) => boxContainsPoint(frame, t.x, t.y, 12));
+      const insideTexts = texts.filter((t) => boxContainsPoint(frame, t.x, t.y, 1));
       const laminaText = insideTexts.find((t) => /^(lamina|lámina)\s*\d+/i.test(t.text));
       const titleCandidates = insideTexts
         .filter(
           (t) =>
             t.text.length >= 10 &&
-            !/^(lamina|lámina)\s*\d+$/i.test(t.text) &&
+            !/^(lamina|lámina)\s*\d+/i.test(t.text) &&
             !/^\d+([.,]\d+)?$/.test(t.text)
         )
         .sort((a, b) => b.height - a.height || b.y - a.y);
@@ -156,7 +272,6 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
       let geometryCount = 0;
       const fw = frame.maxX - frame.minX;
       const fh = frame.maxY - frame.minY;
-      // Inner safe margin (excludes outer border rectangles & bottom-right LAMINA label box)
       const innerMinX = frame.minX + fw * 0.03;
       const innerMaxX = frame.maxX - fw * 0.03;
       const innerMinY = frame.minY + fh * 0.08;
@@ -196,52 +311,11 @@ export function detectExerciseSheets(db: AcDbDatabase): ExerciseSheet[] {
     // Sort top-to-bottom (row-grouped), then left-to-right
     sheets.sort((a, b) => {
       const rowDiff = b.bounds.maxY - a.bounds.maxY;
-      const avgH = (a.bounds.maxY - a.bounds.minY + (b.bounds.maxY - b.bounds.minY)) / 2;
+      const avgH =
+        (a.bounds.maxY - a.bounds.minY + (b.bounds.maxY - b.bounds.minY)) / 2;
       if (Math.abs(rowDiff) > avgH * 0.45) {
         return rowDiff;
       }
-      return a.bounds.minX - b.bounds.minX;
-    });
-
-    return sheets.map((s, idx) => ({
-      ...s,
-      index: idx + 1,
-      id: `sheet-${idx + 1}`,
-    }));
-  }
-
-  // Fallback: cluster around LAMINA texts if no closed polylines matched
-  const laminaTexts = texts.filter((t) => /^(lamina|lámina)\s*\d+/i.test(t.text));
-  if (laminaTexts.length > 0) {
-    const sheets: ExerciseSheet[] = laminaTexts.map((lt, idx) => {
-      const box: WorldBox2D = {
-        minX: lt.x - 240,
-        minY: lt.y - 40,
-        maxX: lt.x + 80,
-        maxY: lt.y + 220,
-      };
-      const nearby = texts.filter(
-        (t) =>
-          t !== lt &&
-          boxContainsPoint(box, t.x, t.y, 10) &&
-          t.text.length >= 10
-      );
-      nearby.sort((a, b) => b.height - a.height || b.y - a.y);
-
-      return {
-        id: `sheet-${idx + 1}`,
-        index: idx + 1,
-        code: lt.text.toUpperCase(),
-        title: nearby[0]?.text || `Ejercicio ${idx + 1}`,
-        subtitle: nearby[1]?.text,
-        bounds: box,
-        entityCount: 0,
-      };
-    });
-
-    sheets.sort((a, b) => {
-      const rowDiff = b.bounds.maxY - a.bounds.maxY;
-      if (Math.abs(rowDiff) > 150) return rowDiff;
       return a.bounds.minX - b.bounds.minX;
     });
 

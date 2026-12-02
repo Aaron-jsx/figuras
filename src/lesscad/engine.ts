@@ -16,6 +16,19 @@ import {
 } from '@mlightcad/data-model';
 import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter';
 import {
+  type ActiveEngineKind,
+  type DeviceGraphicsReport,
+  getRecordedErrors,
+  getSavedRenderProfile,
+  installGlobalErrorCapture,
+  probeDeviceGraphics,
+  recordCadDiagnosticError,
+  type RenderProfileId,
+  resolveEffectiveProfile,
+  type RuntimeDiagnosticsLog,
+  saveRenderProfile,
+} from './adaptiveGraphics';
+import {
   DEFAULT_DWG_FILENAME,
   DEFAULT_DWG_URL,
   getCachedDwgFile,
@@ -23,6 +36,11 @@ import {
   setCachedDwgFile,
   setCachedExercises,
 } from './cache';
+import {
+  type C2DEntity,
+  Canvas2DFallbackViewer,
+  extractCanvas2DEntities,
+} from './canvas2dEngine';
 import { detectExerciseSheets } from './exerciseDetector';
 import {
   CadSpatialIndex,
@@ -85,9 +103,32 @@ export class LessCadEngine {
   private viewHistory: WorldBox2D[] = [];
   private initialModelBox: WorldBox2D | null = null;
 
-  async init(container: HTMLElement, initialTheme: CadTheme): Promise<void> {
+  private graphicsReport: DeviceGraphicsReport = probeDeviceGraphics();
+  private preferredProfile: RenderProfileId = getSavedRenderProfile();
+  private activeProfile: Exclude<RenderProfileId, 'auto'> = resolveEffectiveProfile(
+    this.preferredProfile,
+    this.graphicsReport
+  );
+  private activeEngine: ActiveEngineKind =
+    this.activeProfile === 'compatibility' ? 'canvas2d' : 'webgl';
+  private fallbackViewer: Canvas2DFallbackViewer | null = null;
+  private cachedC2DEntities: C2DEntity[] = [];
+  private contextLossCount = 0;
+  private lastLoadTimeMs = 0;
+  private lastFromCache = false;
+  private lastEntityCount = 0;
+  private resourceStatus = 'Inicializando';
+  private onFallbackActivated?: (reason: string) => void;
+
+  async init(
+    container: HTMLElement,
+    initialTheme: CadTheme,
+    onFallbackActivated?: (reason: string) => void
+  ): Promise<void> {
+    installGlobalErrorCapture();
     this.container = container;
     this.theme = initialTheme;
+    this.onFallbackActivated = onFallbackActivated;
 
     ensureDwgConverterRegistered();
 
@@ -101,24 +142,31 @@ export class LessCadEngine {
       if (existing) {
         this.manager = existing;
       } else {
-        const created = AcApDocManager.createInstance({
-          container,
-          autoResize: true,
-          simpleUi: false,
-          useMainThreadDraw: false,
-          preloadDefaultFonts: false,
-          webworkerFileUrls: {
-            dwgParser: '/workers/libredwg-parser-worker.js',
-            mtextRender: '/workers/mtext-renderer-worker.js',
-          },
-        });
-        if (!created) {
-          throw new Error('No se pudo inicializar el motor gráfico WebGL de LessCAD.');
+        try {
+          const created = AcApDocManager.createInstance({
+            container,
+            autoResize: true,
+            simpleUi: false,
+            // In 'optimized' (Android/Samsung) or 'compatibility', avoid spawning extra MTEXT worker
+            useMainThreadDraw: this.activeProfile !== 'advanced',
+            preloadDefaultFonts: false,
+            webworkerFileUrls: {
+              dwgParser: '/workers/libredwg-parser-worker.js',
+              mtextRender: '/workers/mtext-renderer-worker.js',
+            },
+          });
+          if (!created) {
+            throw new Error('No se pudo crear el contexto WebGL.');
+          }
+          this.manager = created;
+          this.attachWebGLContextLossMonitor(container);
+        } catch (err) {
+          recordCadDiagnosticError(formatCadError(err));
+          this.activateCanvas2DFallback('Fallo al inicializar WebGL');
         }
-        this.manager = created;
       }
       this.initialized = true;
-    } else if (this.manager) {
+    } else if (this.manager && this.activeEngine === 'webgl') {
       // Re-attach canvas if React remounted the container
       const view = this.manager.curView as AcTrView2d | undefined;
       const viewContainer = (view as unknown as { container?: HTMLElement })?.container;
@@ -129,6 +177,93 @@ export class LessCadEngine {
       }
       this.resize();
     }
+  }
+
+  private attachWebGLContextLossMonitor(container: HTMLElement): void {
+    const attach = () => {
+      const canvas = container.querySelector('canvas');
+      if (!canvas) return;
+      canvas.addEventListener(
+        'webglcontextlost',
+        (ev) => {
+          ev.preventDefault();
+          this.contextLossCount += 1;
+          recordCadDiagnosticError('webglcontextlost detectado en GPU móvil');
+          this.activateCanvas2DFallback(
+            'Se perdió el contexto WebGL; activando motor compatible Canvas 2D'
+          );
+        },
+        false
+      );
+    };
+    window.setTimeout(attach, 300);
+  }
+
+  private activateCanvas2DFallback(reason: string): void {
+    if (!this.container) return;
+    this.activeEngine = 'canvas2d';
+    this.activeProfile = 'compatibility';
+    if (!this.fallbackViewer) {
+      this.fallbackViewer = new Canvas2DFallbackViewer(this.container, this.theme);
+    }
+    if (this.cachedC2DEntities.length > 0 && this.initialModelBox) {
+      this.fallbackViewer.setScene(
+        this.cachedC2DEntities,
+        this.initialModelBox,
+        this.getLayers()
+      );
+    }
+    this.onFallbackActivated?.(reason);
+  }
+
+  setRenderProfile(profile: RenderProfileId): void {
+    this.preferredProfile = profile;
+    saveRenderProfile(profile);
+    const resolved = resolveEffectiveProfile(profile, this.graphicsReport);
+    this.activeProfile = resolved;
+    if (resolved === 'compatibility') {
+      this.activateCanvas2DFallback('Perfil Compatibilidad (Canvas 2D) seleccionado');
+    } else if (this.activeEngine === 'canvas2d' && this.manager && this.container) {
+      // Restore WebGL canvas if switching back from compatibility
+      this.fallbackViewer?.dispose();
+      this.fallbackViewer = null;
+      this.activeEngine = 'webgl';
+      const view = this.manager.curView as AcTrView2d | undefined;
+      if (view?.canvas) {
+        this.container.innerHTML = '';
+        this.container.appendChild(view.canvas);
+        this.resize();
+      }
+    }
+  }
+
+  getDiagnostics(): {
+    device: DeviceGraphicsReport;
+    runtime: RuntimeDiagnosticsLog;
+    preferredProfile: RenderProfileId;
+  } {
+    const canvas = this.container?.querySelector('canvas');
+    const c2dSize = this.fallbackViewer?.getCanvasSize();
+    return {
+      device: this.graphicsReport,
+      preferredProfile: this.preferredProfile,
+      runtime: {
+        jsErrors: getRecordedErrors(),
+        contextLossCount: this.contextLossCount,
+        resourceStatus: this.resourceStatus,
+        canvasWidth: c2dSize?.width ?? canvas?.width ?? 0,
+        canvasHeight: c2dSize?.height ?? canvas?.height ?? 0,
+        activeProfile: this.activeProfile,
+        activeEngine: this.activeEngine,
+        entitiesProcessed: this.lastEntityCount,
+        entitiesRenderedLastFrame:
+          this.activeEngine === 'canvas2d'
+            ? (this.fallbackViewer?.getLastRenderedCount() ?? 0)
+            : this.lastEntityCount,
+        loadTimeMs: this.lastLoadTimeMs,
+        fromCache: this.lastFromCache,
+      },
+    };
   }
 
   getDocManager(): AcApDocManager {
@@ -151,6 +286,10 @@ export class LessCadEngine {
   }
 
   resize(): void {
+    if (this.activeEngine === 'canvas2d' && this.fallbackViewer) {
+      this.fallbackViewer.resize();
+      return;
+    }
     try {
       const view = this.getView() as unknown as {
         onWindowResize?: () => void;
@@ -290,6 +429,15 @@ export class LessCadEngine {
     this.spatialIndex.buildFromDatabase(db);
     this.viewHistory = [];
 
+    // Pre-extract lightweight Canvas 2D entities (used both for Compatibility profile & WebGL loss recovery)
+    const layerColorMap = new Map<string, string>();
+    const initialLayers = this.getLayers();
+    for (const l of initialLayers) {
+      layerColorMap.set(l.name, l.colorCss);
+    }
+    const extracted2d = extractCanvas2DEntities(db, layerColorMap);
+    this.cachedC2DEntities = extracted2d.entities;
+
     // Compute initial safe extents with generous margin so floating bars never clip sheets
     const extMin = db.extmin;
     const extMax = db.extmax;
@@ -308,24 +456,35 @@ export class LessCadEngine {
         maxY: extMax.y,
       };
     } else {
-      this.initialModelBox = null;
+      this.initialModelBox = extracted2d.bounds;
     }
 
-    // Ensure initial fit with breathing room & activate Pan (drag) mode by default
-    try {
-      const view = this.getView();
-      await view.waitUntilIdle?.();
-      this.setNavigationMode('pan');
-      if (this.initialModelBox) {
-        this.zoomToBox(this.initialModelBox, 0.24, false);
-      } else {
-        view.zoomToFitDrawing(800);
+    if (this.activeEngine === 'canvas2d' && this.container) {
+      if (!this.fallbackViewer) {
+        this.fallbackViewer = new Canvas2DFallbackViewer(this.container, this.theme);
       }
-    } catch {
-      // Fallback
+      this.fallbackViewer.setScene(
+        this.cachedC2DEntities,
+        this.initialModelBox,
+        initialLayers
+      );
+    } else {
+      // Ensure initial fit with breathing room & activate Pan (drag) mode by default
+      try {
+        const view = this.getView();
+        await view.waitUntilIdle?.();
+        this.setNavigationMode('pan');
+        if (this.initialModelBox) {
+          this.zoomToBox(this.initialModelBox, 0.24, false);
+        } else {
+          view.zoomToFitDrawing(800);
+        }
+      } catch {
+        // Fallback
+      }
     }
 
-    const layers = this.getLayers();
+    const layers = initialLayers;
     let modelEntityCount = 0;
     try {
       const ms = db.tables.blockTable.modelSpace;
@@ -339,6 +498,11 @@ export class LessCadEngine {
       // Ignore count error
     }
 
+    this.lastEntityCount = modelEntityCount;
+    this.lastFromCache = opts.fromCache;
+    this.lastLoadTimeMs = Math.round(performance.now() - opts.startTime);
+    this.resourceStatus = `OK (${this.activeEngine.toUpperCase()} · ${this.activeProfile})`;
+
     opts.onProgress?.(100, 'Plano listo');
 
     return {
@@ -350,7 +514,7 @@ export class LessCadEngine {
         layoutCount: layouts.length,
         exerciseCount: exercises.length,
         fromCache: opts.fromCache,
-        loadTimeMs: Math.round(performance.now() - opts.startTime),
+        loadTimeMs: this.lastLoadTimeMs,
       },
       layouts,
       exercises,
@@ -359,6 +523,9 @@ export class LessCadEngine {
 
   applyTheme(theme: CadTheme): void {
     this.theme = theme;
+    if (this.fallbackViewer) {
+      this.fallbackViewer.setTheme(theme);
+    }
     const db = this.getDatabase();
     if (!db) return;
 
@@ -503,6 +670,10 @@ export class LessCadEngine {
 
   zoomToFit(): void {
     this.pushCurrentViewToHistory();
+    if (this.activeEngine === 'canvas2d' && this.fallbackViewer) {
+      this.fallbackViewer.zoomToFit();
+      return;
+    }
     const view = this.getView();
     const db = this.getDatabase();
     const isModel = db && view.activeLayoutBtrId === db.tables.blockTable.modelSpace.objectId;
@@ -520,6 +691,10 @@ export class LessCadEngine {
   zoomToBox(box: WorldBox2D, marginRatio = 0.14, recordHistory = true): void {
     if (recordHistory) {
       this.pushCurrentViewToHistory();
+    }
+    if (this.activeEngine === 'canvas2d' && this.fallbackViewer) {
+      this.fallbackViewer.zoomToBox(box, marginRatio);
+      return;
     }
     const view = this.getView();
     const db = this.getDatabase();
@@ -563,6 +738,7 @@ export class LessCadEngine {
     const doc = this.getDocManager().curDocument;
     if (!doc) return;
     doc.layerStore.setLayerOn(layerName, isOn);
+    this.fallbackViewer?.syncLayers(this.getLayers());
   }
 
   toggleLayerLock(layerName: string, isLocked: boolean): void {
@@ -575,6 +751,7 @@ export class LessCadEngine {
     const doc = this.getDocManager().curDocument;
     if (!doc) return;
     doc.layerStore.setAllLayersOn();
+    this.fallbackViewer?.syncLayers(this.getLayers());
   }
 
   runCommand(cmd: string): void {
@@ -592,6 +769,9 @@ export class LessCadEngine {
   }
 
   screenToWorld(clientX: number, clientY: number): { x: number; y: number } | null {
+    if (this.activeEngine === 'canvas2d' && this.fallbackViewer) {
+      return this.fallbackViewer.screenToWorld(clientX, clientY);
+    }
     try {
       const view = this.getView();
       const canvas = view.canvas;
@@ -607,6 +787,9 @@ export class LessCadEngine {
   }
 
   worldToScreen(worldX: number, worldY: number): { x: number; y: number } | null {
+    if (this.activeEngine === 'canvas2d' && this.fallbackViewer) {
+      return this.fallbackViewer.worldToScreen(worldX, worldY);
+    }
     try {
       const view = this.getView();
       const canvas = view.canvas;

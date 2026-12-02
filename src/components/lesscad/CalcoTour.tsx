@@ -15,8 +15,8 @@ const CALCO_STEPS: CalcoStep[] = [
   {
     id: 'pick',
     title: 'Tu mesa de luz',
-    message: 'Tiquita, selecciona el ejercicio que vas a calcar (o ajusta el que ya abriste en pantalla).',
-    targetSelector: '[data-calco-tour="source"]',
+    message: 'Tiquita, toca aquí para elegir el ejercicio que vas a calcar con su vista previa.',
+    targetSelector: '[data-calco-tour="exercises"]',
     icon: Sparkles,
   },
   {
@@ -34,8 +34,8 @@ const CALCO_STEPS: CalcoStep[] = [
   },
   {
     id: 'lock',
-    title: 'Candado de calco',
-    message: 'Bot, cuando ya tengas todo acomodado, toca el candadito para que el dibujo no se mueva mientras calcas.',
+    title: 'Mesa de luz limpia',
+    message: 'Bot, cuando ya tengas todo acomodado, toca Bloquear para ocultar los botones. Para salir del bloqueo, pulsa Esc o mantén presionada la pantalla un segundo.',
     targetSelector: '[data-calco-tour="lock"]',
     icon: Lock,
   },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Activity,
   ArrowLeft,
   BookOpen,
   Check,
@@ -60,6 +61,7 @@ import type {
   WorldBox2D,
 } from '../lesscad/types';
 import { CalcoModeWorkspace } from './lesscad/CalcoModeWorkspace';
+import { DiagnosticsModal } from './lesscad/DiagnosticsModal';
 import { EditPalette } from './lesscad/EditPalette';
 import { EntityInspectorBar } from './lesscad/EntityInspectorBar';
 import { ExercisesSheet } from './lesscad/ExercisesSheet';
@@ -159,18 +161,19 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   } | null>(null);
   const [isInstalledApp, setIsInstalledApp] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   // Modo Calco (Digital Light Table)
   const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
 
   const openCalcoWithBounds = useCallback(
-    (title: string, bounds?: WorldBox2D | null) => {
+    (title: string, bounds?: WorldBox2D | null, cacheKey?: string) => {
       const db = lessCadEngine.getDatabase();
       if (!db) {
         notifyStatus('Abre un plano primero para usar Modo Calco');
         return;
       }
-      const extracted = extractCalcoScene(db, title, bounds);
+      const extracted = extractCalcoScene(db, title, bounds, cacheKey);
       setCalcoScene(extracted);
       onFullscreenChange?.(true);
     },
@@ -241,7 +244,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       setErrorMsg(null);
 
       try {
-        await lessCadEngine.init(host, theme);
+        await lessCadEngine.init(host, theme, (reason) => {
+          if (!cancelled) notifyStatus(reason);
+        });
         if (cancelled) return;
 
         const result = await lessCadEngine.openDefaultProject((pct, stage) => {
@@ -793,10 +798,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         }}
       />
 
-      {/* Full-Viewport WebGL CAD Canvas Host */}
+      {/* Full-Viewport WebGL CAD Canvas Host (suspended when Modo Calco is active) */}
       <div
         ref={canvasHostRef}
         data-testid="lesscad-canvas-host"
+        style={calcoScene ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}
         onWheel={() => {
           if (tourOpen && activeTourStep === 'zoom') {
             triggerTourAction('zoom');
@@ -1395,6 +1401,17 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   <HelpCircle className="h-4 w-4" />
                   <span>Ver tutorial interactivo</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setDiagnosticsOpen(true);
+                  }}
+                  className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
+                >
+                  <Activity className="h-4 w-4" />
+                  <span>Diagnóstico técnico</span>
+                </button>
                 {!isInstalledApp && (
                   <button
                     type="button"
@@ -1732,6 +1749,13 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         onImportNewFile={() => fileInputRef.current?.click()}
       />
 
+      <DiagnosticsModal
+        open={diagnosticsOpen}
+        theme={theme}
+        onClose={() => setDiagnosticsOpen(false)}
+        onProfileChanged={(p) => notifyStatus(`Perfil gráfico: ${p}`)}
+      />
+
       {/* iOS / Browser Install Guide Modal (fallback when native prompt isn't exposed) */}
       <AnimatePresence>
         {installHelpOpen && (
@@ -1814,7 +1838,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           scene={calcoScene}
           exercises={exercises}
           onSelectExerciseInCalco={(ex) =>
-            openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds)
+            openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds, ex.id)
           }
           onExit={() => {
             setCalcoScene(null);

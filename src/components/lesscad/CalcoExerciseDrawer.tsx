@@ -1,22 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Layers, Search, X } from 'lucide-react';
+import type { CalcoExerciseGroup } from '../../lesscad/calcoHierarchy';
 import { renderCalcoThumbnail } from '../../lesscad/calcoModel';
 import { lessCadEngine } from '../../lesscad/engine';
-import type { ExerciseSheet } from '../../lesscad/types';
 
 interface CalcoExerciseDrawerProps {
   open: boolean;
-  exercises: ExerciseSheet[];
-  activeTitle: string;
-  onSelect: (ex: ExerciseSheet) => void;
+  groups: CalcoExerciseGroup[];
+  activeGroupIdx: number;
+  activeSheetIdx: number;
+  onSelectGroupAndSheet: (groupIdx: number, sheetIdx: number) => void;
   onClose: () => void;
 }
 
 export function CalcoExerciseDrawer({
   open,
-  exercises,
-  activeTitle,
-  onSelect,
+  groups,
+  activeGroupIdx,
+  activeSheetIdx,
+  onSelectGroupAndSheet,
   onClose,
 }: CalcoExerciseDrawerProps) {
   const [query, setQuery] = useState('');
@@ -24,39 +26,44 @@ export function CalcoExerciseDrawer({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return exercises;
-    return exercises.filter(
-      (ex) =>
-        ex.code.toLowerCase().includes(q) ||
-        ex.title.toLowerCase().includes(q) ||
-        (ex.subtitle && ex.subtitle.toLowerCase().includes(q))
-    );
-  }, [exercises, query]);
+    if (!q) return groups.map((g, idx) => ({ group: g, idx }));
+    return groups
+      .map((g, idx) => ({ group: g, idx }))
+      .filter(
+        ({ group }) =>
+          group.title.toLowerCase().includes(q) ||
+          group.sheets.some(
+            (s) =>
+              s.code.toLowerCase().includes(q) || s.title.toLowerCase().includes(q)
+          )
+      );
+  }, [groups, query]);
 
-  // Lazily render real DWG thumbnails in small batches so UI stays 60fps
+  // Lazily render real DWG thumbnails in small batches
   useEffect(() => {
     if (!open) return;
     const db = lessCadEngine.getDatabase();
     if (!db) return;
 
+    const flatSheets = filtered.flatMap((x) => x.group.sheets);
     let cancelled = false;
     let idx = 0;
 
     const batch = () => {
-      if (cancelled || idx >= filtered.length) return;
+      if (cancelled || idx >= flatSheets.length) return;
       const nextThumbs: Record<string, string> = {};
-      const end = Math.min(filtered.length, idx + 4);
+      const end = Math.min(flatSheets.length, idx + 4);
       for (; idx < end; idx++) {
-        const ex = filtered[idx];
-        if (!thumbs[ex.id]) {
-          const url = renderCalcoThumbnail(db, ex.id, `${ex.code} · ${ex.title}`, ex.bounds, 220, 140);
-          if (url) nextThumbs[ex.id] = url;
+        const s = flatSheets[idx];
+        if (!thumbs[s.id]) {
+          const url = renderCalcoThumbnail(db, s.id, `${s.code} · ${s.title}`, s.bounds, 220, 140);
+          if (url) nextThumbs[s.id] = url;
         }
       }
       if (Object.keys(nextThumbs).length > 0) {
         setThumbs((prev) => ({ ...prev, ...nextThumbs }));
       }
-      if (idx < filtered.length) {
+      if (idx < flatSheets.length) {
         requestAnimationFrame(batch);
       }
     };
@@ -70,61 +77,55 @@ export function CalcoExerciseDrawer({
 
   if (!open) return null;
 
-  const currentIdx = exercises.findIndex((ex) => activeTitle.includes(ex.code));
-
   return (
     <div
-      className="fixed inset-0 z-30 flex items-end justify-center bg-black/35 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
-        aria-label="Selector visual de láminas"
+        aria-label="Selector de ejercicios y láminas"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85vh] w-full flex-col rounded-t-3xl border border-black/10 bg-white text-[#0B0F19] shadow-2xl sm:max-w-3xl sm:rounded-2xl"
+        className="flex max-h-[86vh] w-full flex-col rounded-t-3xl border border-black/10 bg-white text-[#0B0F19] shadow-2xl sm:max-w-4xl sm:rounded-2xl"
       >
         <div className="flex items-center justify-between border-b border-black/10 px-4 py-3">
           <div>
             <h2 className="text-sm font-bold tracking-tight">
-              Láminas y ejercicios ({filtered.length})
+              Ejercicios del proyecto ({filtered.length})
             </h2>
             <p className="text-[11px] text-black/55">
-              Vista previa real del plano DWG · Se guarda tu posición en cada lámina
+              Jerarquía Proyecto → Ejercicio → Láminas · Miniaturas reales del DWG
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            {currentIdx >= 0 && (
-              <>
-                <button
-                  type="button"
-                  disabled={currentIdx <= 0}
-                  onClick={() => {
-                    if (currentIdx > 0) {
-                      onSelect(exercises[currentIdx - 1]);
-                      onClose();
-                    }
-                  }}
-                  className="flex h-9 items-center gap-1 rounded-xl border border-black/10 px-2.5 text-xs font-semibold hover:bg-black/5 disabled:opacity-35"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Anterior
-                </button>
-                <button
-                  type="button"
-                  disabled={currentIdx >= exercises.length - 1}
-                  onClick={() => {
-                    if (currentIdx < exercises.length - 1) {
-                      onSelect(exercises[currentIdx + 1]);
-                      onClose();
-                    }
-                  }}
-                  className="flex h-9 items-center gap-1 rounded-xl border border-black/10 px-2.5 text-xs font-semibold hover:bg-black/5 disabled:opacity-35"
-                >
-                  Siguiente
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              disabled={activeGroupIdx <= 0}
+              onClick={() => {
+                if (activeGroupIdx > 0) {
+                  onSelectGroupAndSheet(activeGroupIdx - 1, 0);
+                  onClose();
+                }
+              }}
+              className="flex h-9 items-center gap-1 rounded-xl border border-black/10 px-2.5 text-xs font-semibold hover:bg-black/5 disabled:opacity-35"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Ejercicio ant.</span>
+            </button>
+            <button
+              type="button"
+              disabled={activeGroupIdx >= groups.length - 1}
+              onClick={() => {
+                if (activeGroupIdx < groups.length - 1) {
+                  onSelectGroupAndSheet(activeGroupIdx + 1, 0);
+                  onClose();
+                }
+              }}
+              className="flex h-9 items-center gap-1 rounded-xl border border-black/10 px-2.5 text-xs font-semibold hover:bg-black/5 disabled:opacity-35"
+            >
+              <span className="hidden sm:inline">Ejercicio sig.</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -143,7 +144,7 @@ export function CalcoExerciseDrawer({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar por número de lámina o título…"
+              placeholder="Buscar ejercicio o número de lámina…"
               className="w-full bg-transparent text-xs outline-none placeholder:text-black/40"
             />
             {query && (
@@ -158,52 +159,80 @@ export function CalcoExerciseDrawer({
           </div>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto p-4 sm:grid-cols-2 md:grid-cols-3">
-          {filtered.map((ex) => {
-            const isActive = activeTitle.includes(ex.code);
-            const thumb = thumbs[ex.id];
+        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          {filtered.map(({ group, idx }) => {
+            const isCurrentGroup = idx === activeGroupIdx;
             return (
-              <button
-                key={ex.id}
-                type="button"
-                onClick={() => {
-                  onSelect(ex);
-                  onClose();
-                }}
-                className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition ${
-                  isActive
-                    ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-600/20'
-                    : 'border-black/10 bg-white hover:border-black/25 hover:shadow-md'
+              <div
+                key={group.id}
+                className={`rounded-2xl border p-3 transition ${
+                  isCurrentGroup
+                    ? 'border-blue-600/50 bg-blue-50/40'
+                    : 'border-black/10 bg-black/[0.015]'
                 }`}
               >
-                <div className="relative flex h-28 w-full items-center justify-center overflow-hidden border-b border-black/8 bg-white">
-                  {thumb ? (
-                    <img
-                      src={thumb}
-                      alt={ex.code}
-                      className="h-full w-full object-contain p-1.5 transition-transform duration-200 group-hover:scale-[1.03]"
-                    />
-                  ) : (
-                    <div className="text-[11px] text-black/40">Generando vista…</div>
-                  )}
-                  <span className="absolute top-2 left-2 rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                    {ex.code}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-6 min-w-[24px] items-center justify-center rounded-lg bg-slate-900 px-1.5 font-mono text-[11px] font-bold text-white">
+                      {group.index}
+                    </span>
+                    <h3 className="text-xs font-bold text-[#0B0F19] sm:text-sm">
+                      {group.title}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-black/55">
+                    <span className="flex items-center gap-1">
+                      <Layers className="h-3.5 w-3.5" />
+                      {group.sheets.length} {group.sheets.length === 1 ? 'lámina' : 'láminas'}
+                    </span>
+                    <span>·</span>
+                    <span>{group.totalEntities} ent.</span>
+                  </div>
                 </div>
-                <div className="p-2.5">
-                  <p className="line-clamp-2 text-xs font-bold leading-snug text-[#0B0F19]">
-                    {ex.title}
-                  </p>
-                  <p className="mt-1 text-[10px] font-medium text-black/50">
-                    {ex.entityCount} entidades
-                  </p>
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
+                  {group.sheets.map((sheet, sIdx) => {
+                    const isCurrentSheet = isCurrentGroup && sIdx === activeSheetIdx;
+                    const thumb = thumbs[sheet.id];
+                    return (
+                      <button
+                        key={sheet.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectGroupAndSheet(idx, sIdx);
+                          onClose();
+                        }}
+                        className={`group flex flex-col overflow-hidden rounded-xl border bg-white text-left transition ${
+                          isCurrentSheet
+                            ? 'border-blue-600 ring-2 ring-blue-600/25'
+                            : 'border-black/10 hover:border-black/30 hover:shadow-sm'
+                        }`}
+                      >
+                        <div className="relative flex h-24 w-full items-center justify-center overflow-hidden bg-white">
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={sheet.code}
+                              className="h-full w-full object-contain p-1 transition-transform duration-200 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div className="text-[10px] text-black/40">Cargando…</div>
+                          )}
+                          <span className="absolute top-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            {sheet.code}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              </button>
+              </div>
             );
           })}
+
           {filtered.length === 0 && (
-            <div className="col-span-full py-10 text-center text-xs text-black/50">
-              No se encontraron láminas que coincidan con «{query}».
+            <div className="py-10 text-center text-xs text-black/50">
+              No se encontraron ejercicios que coincidan con «{query}».
             </div>
           )}
         </div>

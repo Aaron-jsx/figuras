@@ -6,8 +6,10 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Contrast,
   Crop,
   Crosshair,
@@ -18,12 +20,19 @@ import {
   Layers,
   Lock,
   Maximize2,
+  Minimize2,
   RotateCcw,
   RotateCw,
   Ruler,
   SlidersHorizontal,
-  X,
+  Sparkles,
 } from 'lucide-react';
+import {
+  buildExerciseHierarchy,
+  type CalcoExerciseGroup,
+  getCalcoSheetScene,
+  prefetchAdjacentExercises,
+} from '../../lesscad/calcoHierarchy';
 import {
   type CalcoCategory,
   type CalcoSceneData,
@@ -41,15 +50,19 @@ import {
   CalcoLightTableRenderer,
   type CalcoPerfMetrics,
 } from '../../lesscad/calcoRenderer';
+import { lessCadEngine } from '../../lesscad/engine';
 import { getUnitMeta } from '../../lesscad/measurements';
 import type { ExerciseSheet, WorldBox2D } from '../../lesscad/types';
+import { CalcoContinuousViewer } from './CalcoContinuousViewer';
 import { CalcoExerciseDrawer } from './CalcoExerciseDrawer';
 import { CalcoTour, isCalcoTourDone } from './CalcoTour';
+
+export type CalcoViewMode = 'continuo' | 'individual' | 'figure';
 
 interface CalcoModeWorkspaceProps {
   scene: CalcoSceneData;
   exercises: ExerciseSheet[];
-  onSelectExerciseInCalco: (ex: ExerciseSheet) => void;
+  onSelectExerciseInCalco?: (ex: ExerciseSheet) => void;
   onExit: () => void;
 }
 
@@ -64,6 +77,8 @@ const PAPER_PRESETS: Array<{ id: string; label: string; widthCm: number; heightC
 ];
 
 interface SavedExerciseCalcoState {
+  viewMode: CalcoViewMode;
+  sheetIdx: number;
   centerX: number;
   centerY: number;
   pxPerUnit: number;
@@ -78,35 +93,74 @@ interface SavedExerciseCalcoState {
   activeScaleDenom: number | null;
 }
 
-const EXERCISE_STATE_PREFIX = 'lesscad:calco-ex:v2:';
+const EX_STATE_PREFIX = 'lesscad:calco-group:v3:';
 
-function loadSavedExerciseState(id: string): SavedExerciseCalcoState | null {
+function loadGroupState(groupId: string): SavedExerciseCalcoState | null {
   try {
-    const raw = localStorage.getItem(`${EXERCISE_STATE_PREFIX}${id}`);
-    if (!raw) return null;
-    return JSON.parse(raw) as SavedExerciseCalcoState;
+    const raw = localStorage.getItem(`${EX_STATE_PREFIX}${groupId}`);
+    return raw ? (JSON.parse(raw) as SavedExerciseCalcoState) : null;
   } catch {
     return null;
   }
 }
 
-function saveExerciseState(id: string, state: SavedExerciseCalcoState): void {
+function saveGroupState(groupId: string, state: SavedExerciseCalcoState): void {
   try {
-    localStorage.setItem(`${EXERCISE_STATE_PREFIX}${id}`, JSON.stringify(state));
+    localStorage.setItem(`${EX_STATE_PREFIX}${groupId}`, JSON.stringify(state));
   } catch {
-    // Ignore storage quota
+    // Ignore quota errors
   }
 }
 
 export function CalcoModeWorkspace({
-  scene,
+  scene: initialScene,
   exercises,
-  onSelectExerciseInCalco,
   onExit,
 }: CalcoModeWorkspaceProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CalcoLightTableRenderer | null>(null);
+  const continuousScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const db = lessCadEngine.getDatabase();
+
+  // Real Hierarchy: Proyecto -> Ejercicio -> Láminas
+  const groups: CalcoExerciseGroup[] = useMemo(
+    () => buildExerciseHierarchy(exercises),
+    [exercises]
+  );
+
+  // Locate initial group & sheet matching initialScene
+  const initialLocation = useMemo(() => {
+    for (let g = 0; g < groups.length; g++) {
+      const sIdx = groups[g].sheets.findIndex(
+        (s) => s.id === initialScene.id || initialScene.title.includes(s.code)
+      );
+      if (sIdx >= 0) return { g, s: sIdx };
+    }
+    return { g: 0, s: 0 };
+  }, [groups, initialScene.id, initialScene.title]);
+
+  const [activeGroupIdx, setActiveGroupIdx] = useState(initialLocation.g);
+  const [activeSheetIdx, setActiveSheetIdx] = useState(initialLocation.s);
+  const [viewMode, setViewMode] = useState<CalcoViewMode>('individual');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const currentGroup = groups[activeGroupIdx] ?? null;
+  const currentSheet = currentGroup?.sheets[activeSheetIdx] ?? null;
+
+  // Active scene for Individual / Figure mode (cached per sheet, zero DWG re-parse)
+  const activeScene: CalcoSceneData = useMemo(() => {
+    if (db && currentSheet) {
+      return getCalcoSheetScene(db, currentSheet);
+    }
+    return initialScene;
+  }, [db, currentSheet, initialScene]);
+
+  // Smart prefetch of previous & next exercises
+  useEffect(() => {
+    return prefetchAdjacentExercises(db, groups, activeGroupIdx);
+  }, [db, groups, activeGroupIdx]);
 
   // Visual tracing settings
   const [principalWidthPx, setPrincipalWidthPx] = useState(1.6);
@@ -118,7 +172,7 @@ export function CalcoModeWorkspace({
   const [hideFrame, setHideFrame] = useState(false);
   const [autoRotateFit, setAutoRotateFit] = useState(false);
 
-  // Camera readout synced on discrete actions / end of gesture (never 60fps React re-renders)
+  // Camera readout
   const [camReadout, setCamReadout] = useState<CalcoCameraState>({
     centerX: 0,
     centerY: 0,
@@ -156,7 +210,7 @@ export function CalcoModeWorkspace({
   const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(() => new Set());
   const [stagePreset, setStagePreset] = useState<CalcoStagePreset>('all');
 
-  // Tile splitting for oversized drawings
+  // Tile splitting
   const [tilesEnabled, setTilesEnabled] = useState(false);
   const [activeTileIdx, setActiveTileIdx] = useState(0);
 
@@ -168,7 +222,7 @@ export function CalcoModeWorkspace({
     y1: 0,
   });
 
-  // Panels & UI visibility / Locking
+  // Panels, Drawer, Lock, Transition Banner
   const [activePanel, setActivePanel] = useState<
     null | 'style' | 'scale' | 'precision' | 'stages' | 'tiles'
   >(null);
@@ -183,8 +237,13 @@ export function CalcoModeWorkspace({
   }>({ active: false, x: 0, y: 0, pct: 0 });
   const [tourOpen, setTourOpen] = useState(() => !isCalcoTourDone());
   const [perfMetrics, setPerfMetrics] = useState<CalcoPerfMetrics | null>(null);
+  const [transitionBanner, setTransitionBanner] = useState<{
+    title: string;
+    subtitle: string;
+  } | null>(null);
 
   const inactivityTimerRef = useRef<number | null>(null);
+  const bannerTimerRef = useRef<number | null>(null);
   const pointerStateRef = useRef<{
     pointers: Map<number, { x: number; y: number }>;
     lastX: number;
@@ -198,8 +257,55 @@ export function CalcoModeWorkspace({
     return p && p.widthCm > 0 ? { widthCm: p.widthCm, heightCm: p.heightCm } : null;
   }, [paperPresetId]);
 
-  // Initialize imperative Light Table Renderer once
+  const showExerciseTransition = useCallback((group: CalcoExerciseGroup) => {
+    if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+    setTransitionBanner({
+      title: `Ejercicio ${group.index} · ${group.title}`,
+      subtitle: `${group.sheets.length} ${group.sheets.length === 1 ? 'lámina' : 'láminas'}`,
+    });
+    bannerTimerRef.current = window.setTimeout(() => {
+      setTransitionBanner(null);
+    }, 1700);
+  }, []);
+
+  const switchToGroup = useCallback(
+    (nextGroupIdx: number, nextSheetIdx = 0) => {
+      if (nextGroupIdx < 0 || nextGroupIdx >= groups.length) return;
+      const targetGroup = groups[nextGroupIdx];
+      const clampedSheet = Math.max(0, Math.min(targetGroup.sheets.length - 1, nextSheetIdx));
+
+      setActiveGroupIdx(nextGroupIdx);
+      setActiveSheetIdx(clampedSheet);
+      setTilesEnabled(false);
+      setActiveTileIdx(0);
+      setHiddenLayers(new Set());
+      showExerciseTransition(targetGroup);
+    },
+    [groups, showExerciseTransition]
+  );
+
+  const switchSheetWithinGroup = useCallback(
+    (nextSheetIdx: number) => {
+      if (!currentGroup) return;
+      const clamped = Math.max(0, Math.min(currentGroup.sheets.length - 1, nextSheetIdx));
+      setActiveSheetIdx(clamped);
+      if (viewMode === 'continuo' && continuousScrollRef.current) {
+        const targetEl = continuousScrollRef.current.querySelector(
+          `[data-sheet-idx="${clamped}"]`
+        );
+        targetEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [currentGroup, viewMode]
+  );
+
+  // Initialize Single-Sheet / Figure Light Table Renderer
   useEffect(() => {
+    if (viewMode === 'continuo') {
+      rendererRef.current?.destroy();
+      rendererRef.current = null;
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const renderer = new CalcoLightTableRenderer(canvas, (cam) => {
@@ -216,16 +322,22 @@ export function CalcoModeWorkspace({
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, []);
+  }, [viewMode]);
 
-  // Load scene into renderer & restore saved per-exercise state if available
+  // Load activeScene into Individual/Figure renderer & restore saved state
   useEffect(() => {
+    if (viewMode === 'continuo') return;
     const renderer = rendererRef.current;
     if (!renderer) return;
-    renderer.setScene(scene);
 
-    const saved = loadSavedExerciseState(scene.id);
-    if (saved) {
+    renderer.setScene(activeScene);
+    const saved = currentGroup ? loadGroupState(currentGroup.id) : null;
+    const isSameSheet = saved && saved.sheetIdx === activeSheetIdx;
+
+    if (viewMode === 'figure') {
+      renderer.fitBox(activeScene.geometryBounds, 'contain', autoRotateFit, 10);
+      setActiveScaleDenom(null);
+    } else if (isSameSheet && saved) {
       setPrincipalWidthPx(saved.principalWidthPx);
       setAuxiliarWidthPx(saved.auxiliarWidthPx);
       setDistinguishAux(saved.distinguishAux);
@@ -242,24 +354,23 @@ export function CalcoModeWorkspace({
         flipX: saved.flipX,
       });
     } else {
-      renderer.fitBox(scene.bounds, 'contain', autoRotateFit, 12);
+      renderer.fitBox(activeScene.bounds, 'contain', autoRotateFit, 10);
       setActiveScaleDenom(null);
     }
 
-    setTilesEnabled(false);
-    setActiveTileIdx(0);
-    setHiddenLayers(new Set());
     setPerfMetrics(renderer.getPerfMetrics());
-  }, [scene, autoRotateFit]);
+  }, [activeScene, viewMode, currentGroup, activeSheetIdx, autoRotateFit]);
 
-  // Sync style to renderer without recreating paths
+  // Sync style to renderer without re-extracting paths
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer) return;
 
+    const effectiveHideFrame = viewMode === 'figure' ? true : hideFrame;
+    const targetBox = effectiveHideFrame ? activeScene.geometryBounds : activeScene.bounds;
     const tiles: CalcoTileRegion[] = tilesEnabled
       ? computeCalcoTiles(
-          hideFrame ? scene.geometryBounds : scene.bounds,
+          targetBox,
           (window.innerWidth * 0.88) / Math.max(0.0001, camReadout.pxPerUnit),
           (window.innerHeight * 0.84) / Math.max(0.0001, camReadout.pxPerUnit),
           0.15
@@ -277,13 +388,14 @@ export function CalcoModeWorkspace({
       pxPerCm: effectivePxPerCm,
       visibleCats: {
         ...visibleCats,
-        marco: hideFrame ? false : visibleCats.marco,
+        marco: effectiveHideFrame ? false : visibleCats.marco,
       },
       hiddenLayers,
       activeTile: tilesEnabled ? tiles[activeTileIdx] ?? null : null,
       isLocked,
     });
   }, [
+    viewMode,
     principalWidthPx,
     auxiliarWidthPx,
     distinguishAux,
@@ -298,15 +410,18 @@ export function CalcoModeWorkspace({
     tilesEnabled,
     activeTileIdx,
     isLocked,
-    scene.bounds,
-    scene.geometryBounds,
+    activeScene.bounds,
+    activeScene.geometryBounds,
     camReadout.pxPerUnit,
   ]);
 
-  // Persist per-exercise state whenever discrete settings/camera settle
+  // Persist per-exercise state
   useEffect(() => {
+    if (!currentGroup) return;
     const timer = window.setTimeout(() => {
-      saveExerciseState(scene.id, {
+      saveGroupState(currentGroup.id, {
+        viewMode,
+        sheetIdx: activeSheetIdx,
         centerX: camReadout.centerX,
         centerY: camReadout.centerY,
         pxPerUnit: camReadout.pxPerUnit,
@@ -323,7 +438,9 @@ export function CalcoModeWorkspace({
     }, 300);
     return () => window.clearTimeout(timer);
   }, [
-    scene.id,
+    currentGroup,
+    viewMode,
+    activeSheetIdx,
     camReadout,
     flipX,
     principalWidthPx,
@@ -335,20 +452,23 @@ export function CalcoModeWorkspace({
     activeScaleDenom,
   ]);
 
-  // Request Fullscreen & Screen Wake Lock on mount
+  // Fullscreen & Screen Wake Lock
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && rootRef.current?.requestFullscreen) {
+        await rootRef.current.requestFullscreen();
+        setIsFullscreen(true);
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
   useEffect(() => {
     let wakeLock: { release: () => Promise<void> } | null = null;
-    let cancelled = false;
-
-    const enterFullscreen = async () => {
-      try {
-        if (!document.fullscreenElement && rootRef.current?.requestFullscreen) {
-          await rootRef.current.requestFullscreen();
-        }
-      } catch {
-        // Non-fatal
-      }
-    };
 
     const acquireWakeLock = async () => {
       try {
@@ -363,17 +483,16 @@ export function CalcoModeWorkspace({
       }
     };
 
-    enterFullscreen();
     acquireWakeLock();
-
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
     const onVisibility = () => {
       if (document.visibilityState === 'visible') acquireWakeLock();
     };
+    document.addEventListener('fullscreenchange', onFs);
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
-      cancelled = true;
-      void cancelled;
+      document.removeEventListener('fullscreenchange', onFs);
       document.removeEventListener('visibilitychange', onVisibility);
       wakeLock?.release().catch(() => {});
       if (document.fullscreenElement) {
@@ -391,7 +510,7 @@ export function CalcoModeWorkspace({
       if (!activePanel && !exercisesDrawerOpen && !tourOpen && !regionSelectMode) {
         setControlsHidden(true);
       }
-    }, 4500);
+    }, 5000);
   }, [activePanel, exercisesDrawerOpen, isLocked, regionSelectMode, tourOpen]);
 
   useEffect(() => {
@@ -401,14 +520,21 @@ export function CalcoModeWorkspace({
     };
   }, [bumpInactivity]);
 
-  // Tiles list for UI
   const tiles: CalcoTileRegion[] = useMemo(() => {
-    if (!tilesEnabled) return [];
-    const target = hideFrame ? scene.geometryBounds : scene.bounds;
+    if (!tilesEnabled || viewMode === 'continuo') return [];
+    const target =
+      viewMode === 'figure' || hideFrame ? activeScene.geometryBounds : activeScene.bounds;
     const vpW = (window.innerWidth * 0.88) / Math.max(0.0001, camReadout.pxPerUnit);
     const vpH = (window.innerHeight * 0.84) / Math.max(0.0001, camReadout.pxPerUnit);
     return computeCalcoTiles(target, vpW, vpH, 0.15);
-  }, [tilesEnabled, hideFrame, scene.geometryBounds, scene.bounds, camReadout.pxPerUnit]);
+  }, [
+    tilesEnabled,
+    viewMode,
+    hideFrame,
+    activeScene.geometryBounds,
+    activeScene.bounds,
+    camReadout.pxPerUnit,
+  ]);
 
   const focusTile = (tile: CalcoTileRegion, idx: number) => {
     setActiveTileIdx(idx);
@@ -418,28 +544,25 @@ export function CalcoModeWorkspace({
     });
   };
 
-  // Fit presets
   const applyFit = (
     targetKind: 'sheet' | 'geometry',
     mode: 'contain' | 'width' | 'height' = 'contain'
   ) => {
-    const box = targetKind === 'geometry' ? scene.geometryBounds : scene.bounds;
+    const box = targetKind === 'geometry' ? activeScene.geometryBounds : activeScene.bounds;
     rendererRef.current?.fitBox(box, mode, autoRotateFit, 10);
     setActiveScaleDenom(null);
   };
 
-  // Physical architectural scale
   const applyPhysicalScale = (denom: number) => {
     const nextPxPerUnit = computePixelsPerDrawingUnit(
       effectivePxPerCm,
-      scene.insunits,
+      activeScene.insunits,
       denom
     );
     rendererRef.current?.setCamera({ pxPerUnit: nextPxPerUnit });
     setActiveScaleDenom(denom);
   };
 
-  // Millimeter precision nudging
   const nudgeByMm = useCallback(
     (dxMm: number, dyMm: number) => {
       const renderer = rendererRef.current;
@@ -452,7 +575,7 @@ export function CalcoModeWorkspace({
     [effectivePxPerCm]
   );
 
-  // Keyboard shortcuts (Escape unlocks/closes, Arrows nudge by 1mm / Shift+Arrow by 5mm)
+  // Keyboard navigation & precision shortcuts (never conflict with tracing)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -482,27 +605,89 @@ export function CalcoModeWorkspace({
       }
 
       if (isLocked) return;
-      const step = e.shiftKey ? 5 : nudgeStepMm;
-      if (e.key === 'ArrowLeft') {
+
+      // Exercise navigation: Alt+Up/Down or J/K
+      if ((e.altKey && e.key === 'ArrowUp') || e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        nudgeByMm(-step, 0);
-      } else if (e.key === 'ArrowRight') {
+        switchToGroup(activeGroupIdx - 1, 0);
+        return;
+      }
+      if ((e.altKey && e.key === 'ArrowDown') || e.key.toLowerCase() === 'j') {
         e.preventDefault();
-        nudgeByMm(step, 0);
-      } else if (e.key === 'ArrowUp') {
+        switchToGroup(activeGroupIdx + 1, 0);
+        return;
+      }
+
+      // Sheet navigation within exercise: PageUp/PageDown or [/]
+      if (e.key === 'PageUp' || e.key === '[') {
         e.preventDefault();
-        nudgeByMm(0, -step);
-      } else if (e.key === 'ArrowDown') {
+        switchSheetWithinGroup(activeSheetIdx - 1);
+        return;
+      }
+      if (e.key === 'PageDown' || e.key === ']') {
         e.preventDefault();
-        nudgeByMm(0, step);
-      } else if (e.key.toLowerCase() === 'r') {
-        const nextRot = ((rendererRef.current?.getCamera().rotationDeg ?? 0) + 90) % 360;
-        rendererRef.current?.setCamera({ rotationDeg: nextRot });
+        switchSheetWithinGroup(activeSheetIdx + 1);
+        return;
+      }
+
+      // Mode shortcuts: 1=Continuo, 2=Individual, 3=Figura, 4=Bloquear(Calco)
+      if (e.key === '1') {
+        setViewMode('continuo');
+        return;
+      }
+      if (e.key === '2') {
+        setViewMode('individual');
+        return;
+      }
+      if (e.key === '3') {
+        setViewMode('figure');
+        return;
+      }
+      if (e.key === '4') {
+        setActivePanel(null);
+        setExercisesDrawerOpen(false);
+        setIsLocked(true);
+        return;
+      }
+
+      // Precision mm nudging in Individual / Figure mode
+      if (viewMode !== 'continuo') {
+        const step = e.shiftKey ? 5 : nudgeStepMm;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          nudgeByMm(-step, 0);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          nudgeByMm(step, 0);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          nudgeByMm(0, -step);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          nudgeByMm(0, step);
+        } else if (e.key.toLowerCase() === 'r') {
+          const nextRot = ((rendererRef.current?.getCamera().rotationDeg ?? 0) + 90) % 360;
+          rendererRef.current?.setCamera({ rotationDeg: nextRot });
+        }
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePanel, exercisesDrawerOpen, isLocked, nudgeByMm, nudgeStepMm, onExit, regionSelectMode]);
+  }, [
+    activeGroupIdx,
+    activePanel,
+    activeSheetIdx,
+    exercisesDrawerOpen,
+    isLocked,
+    nudgeByMm,
+    nudgeStepMm,
+    onExit,
+    regionSelectMode,
+    switchSheetWithinGroup,
+    switchToGroup,
+    viewMode,
+  ]);
 
   // Hold-anywhere-to-unlock when locked (1.1s hold prevents accidental paper touches)
   const holdRafRef = useRef<number | null>(null);
@@ -527,7 +712,7 @@ export function CalcoModeWorkspace({
     setUnlockHold({ active: false, x: 0, y: 0, pct: 0 });
   };
 
-  // Pointer & Multi-touch Pan / Pinch-Zoom / Region-Select
+  // Pointer & Multi-touch handlers for Individual / Figure Canvas
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (isLocked) {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -558,7 +743,6 @@ export function CalcoModeWorkspace({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (isLocked) {
-      // Cancel unlock if user drags/slides paper across screen
       if (unlockHold.active && Math.hypot(e.clientX - unlockHold.x, e.clientY - unlockHold.y) > 18) {
         cancelHoldUnlock();
       }
@@ -600,9 +784,7 @@ export function CalcoModeWorkspace({
       rendererRef.current?.panByScreenDelta(dx, dy);
     }
 
-    if (rendererRef.current) {
-      setPerfMetrics(rendererRef.current.getPerfMetrics());
-    }
+    if (rendererRef.current) setPerfMetrics(rendererRef.current.getPerfMetrics());
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -651,9 +833,7 @@ export function CalcoModeWorkspace({
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
     rendererRef.current?.zoomAtScreenPoint(factor, e.clientX, e.clientY);
     setActiveScaleDenom(null);
-    if (rendererRef.current) {
-      setPerfMetrics(rendererRef.current.getPerfMetrics());
-    }
+    if (rendererRef.current) setPerfMetrics(rendererRef.current.getPerfMetrics());
   };
 
   const applyStage = (preset: CalcoStagePreset) => {
@@ -701,12 +881,13 @@ export function CalcoModeWorkspace({
     setHiddenLayers(new Set());
     applyStage('all');
     rendererRef.current?.setCamera({ flipX: false });
-    applyFit('sheet', 'contain');
+    applyFit(viewMode === 'figure' ? 'geometry' : 'sheet', 'contain');
   };
 
-  // Current physical size of drawing on screen (cm)
-  const { toMm } = getUnitMeta(scene.insunits);
-  const activeBox = hideFrame ? scene.geometryBounds : scene.bounds;
+  // Physical readout
+  const { toMm } = getUnitMeta(activeScene.insunits);
+  const activeBox =
+    viewMode === 'figure' || hideFrame ? activeScene.geometryBounds : activeScene.bounds;
   const physicalWcm =
     (((activeBox.maxX - activeBox.minX) * camReadout.pxPerUnit) / effectivePxPerCm).toFixed(1);
   const physicalHcm =
@@ -716,8 +897,6 @@ export function CalcoModeWorkspace({
     ((toMm / 10) * effectivePxPerCm) / Math.max(0.0001, camReadout.pxPerUnit)
   );
 
-  const currentExIdx = exercises.findIndex((ex) => scene.title.includes(ex.code));
-
   return (
     <div
       ref={rootRef}
@@ -726,24 +905,63 @@ export function CalcoModeWorkspace({
         invertColors ? 'bg-black text-white' : 'bg-white text-[#0B0F19]'
       }`}
     >
-      {/* Pure High-Contrast Light Table Canvas */}
-      <canvas
-        ref={canvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
-        className={`h-full w-full touch-none ${
-          isLocked
-            ? 'cursor-default'
-            : regionSelectMode
-            ? 'cursor-crosshair'
-            : 'cursor-grab active:cursor-grabbing'
-        }`}
-      />
+      {/* VIEWER AREA: Continuo (Virtualized Vertical) OR Individual/Figure (Single Light-Table Canvas) */}
+      {viewMode === 'continuo' && currentGroup ? (
+        <div
+          className="h-full w-full"
+          onPointerDown={(e) => {
+            if (isLocked) {
+              startHoldUnlock(e.clientX, e.clientY);
+            }
+          }}
+          onPointerUp={() => {
+            if (isLocked) cancelHoldUnlock();
+          }}
+        >
+          <CalcoContinuousViewer
+            db={db}
+            sheets={currentGroup.sheets}
+            activeSheetIdx={activeSheetIdx}
+            isLocked={isLocked}
+            hideFrame={hideFrame}
+            principalWidthPx={principalWidthPx}
+            auxiliarWidthPx={auxiliarWidthPx}
+            distinguishAux={distinguishAux}
+            contrastPct={contrastPct}
+            invertColors={invertColors}
+            visibleCats={visibleCats}
+            hiddenLayers={hiddenLayers}
+            activeScaleDenom={activeScaleDenom}
+            pxPerCm={effectivePxPerCm}
+            rotationDeg={camReadout.rotationDeg}
+            flipX={flipX}
+            scrollContainerRef={continuousScrollRef}
+            onActiveSheetChange={setActiveSheetIdx}
+            onOpenSheetMode={(idx, mode) => {
+              setActiveSheetIdx(idx);
+              setViewMode(mode);
+            }}
+          />
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onWheel={handleWheel}
+          className={`h-full w-full touch-none ${
+            isLocked
+              ? 'cursor-default'
+              : regionSelectMode
+              ? 'cursor-crosshair'
+              : 'cursor-grab active:cursor-grabbing'
+          }`}
+        />
+      )}
 
-      {/* Minimal ephemeral unlock progress ring ONLY while user holds finger/mouse in Lock Mode */}
+      {/* Ephemeral unlock progress ring ONLY while holding in Lock Mode */}
       {isLocked && unlockHold.active && (
         <div
           style={{ left: unlockHold.x - 28, top: unlockHold.y - 28 }}
@@ -776,129 +994,202 @@ export function CalcoModeWorkspace({
       {/* ALL UI HIDDEN COMPLETELY WHEN LOCKED */}
       {!isLocked && (
         <>
-          {/* Top Compact Header & Quick Fit Bar */}
-          <div
+          {/* Exclusive Calco Top Bar */}
+          <header
             className={`pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 p-2.5 transition-opacity duration-200 sm:p-3 ${
               controlsHidden ? 'opacity-0' : 'opacity-100'
             }`}
           >
-            <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-black/10 bg-white/95 p-1 text-[#0B0F19] shadow-lg backdrop-blur-md">
+            {/* Left: Exit to LessCAD + Exercise & Sheet Indicator */}
+            <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-black/10 bg-white/95 p-1 text-[#0B0F19] shadow-lg backdrop-blur-md">
               <button
                 type="button"
                 onClick={onExit}
-                title="Salir del Modo Calco (Esc)"
+                title="Regresar a LessCAD (Esc)"
                 className="flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold hover:bg-black/5"
               >
-                <X className="h-4 w-4" />
-                <span className="hidden sm:inline">Salir</span>
+                <ArrowLeft className="h-4 w-4" />
+                <span className="hidden sm:inline">LessCAD</span>
               </button>
 
-              {exercises.length > 0 && (
+              {currentGroup && (
                 <>
                   <div className="h-4 w-px bg-black/10" />
                   <button
                     type="button"
-                    disabled={currentExIdx <= 0}
-                    onClick={() => currentExIdx > 0 && onSelectExerciseInCalco(exercises[currentExIdx - 1])}
-                    title="Lámina anterior"
-                    className="flex h-9 w-8 items-center justify-center rounded-xl hover:bg-black/5 disabled:opacity-30"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
                     data-calco-tour="exercises"
                     onClick={() => setExercisesDrawerOpen(true)}
-                    className="flex h-9 max-w-[180px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold hover:bg-black/5 sm:max-w-[260px]"
+                    className="flex h-9 max-w-[190px] items-center gap-2 rounded-xl px-2.5 text-left hover:bg-black/5 sm:max-w-[300px]"
                   >
                     <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
-                    <span className="truncate">{scene.title}</span>
+                    <div className="min-w-0 leading-tight">
+                      <p className="truncate text-[11px] font-bold">
+                        Ej. {currentGroup.index}/{groups.length} · {currentGroup.title}
+                      </p>
+                      <p className="truncate text-[10px] font-medium text-black/55">
+                        {currentSheet?.code} ({activeSheetIdx + 1}/{currentGroup.sheets.length})
+                      </p>
+                    </div>
                   </button>
-                  <button
-                    type="button"
-                    disabled={currentExIdx < 0 || currentExIdx >= exercises.length - 1}
-                    onClick={() =>
-                      currentExIdx >= 0 &&
-                      currentExIdx < exercises.length - 1 &&
-                      onSelectExerciseInCalco(exercises[currentExIdx + 1])
-                    }
-                    title="Lámina siguiente"
-                    className="flex h-9 w-8 items-center justify-center rounded-xl hover:bg-black/5 disabled:opacity-30"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
+
+                  {/* Sheet navigation within same exercise */}
+                  {currentGroup.sheets.length > 1 && (
+                    <div className="flex items-center border-l border-black/10 pl-1">
+                      <button
+                        type="button"
+                        disabled={activeSheetIdx <= 0}
+                        onClick={() => switchSheetWithinGroup(activeSheetIdx - 1)}
+                        title="Lámina anterior (RePág)"
+                        className="flex h-8 w-7 items-center justify-center rounded-lg hover:bg-black/5 disabled:opacity-30"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activeSheetIdx >= currentGroup.sheets.length - 1}
+                        onClick={() => switchSheetWithinGroup(activeSheetIdx + 1)}
+                        title="Lámina siguiente (AvPág)"
+                        className="flex h-8 w-7 items-center justify-center rounded-lg hover:bg-black/5 disabled:opacity-30"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </div>
 
-            {/* Quick Fit Modes */}
-            <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-2xl border border-black/10 bg-white/95 p-1 text-[#0B0F19] shadow-lg backdrop-blur-md">
-              <button
-                type="button"
-                onClick={() => applyFit('sheet', 'contain')}
-                title="Ajustar lámina completa"
-                className="flex h-8 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold hover:bg-black/5"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-                <span>Lámina</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => applyFit('geometry', 'contain')}
-                title="Ajustar solo el ejercicio (sin márgenes ni encabezado)"
-                className="flex h-8 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold hover:bg-black/5"
-              >
-                <span>Solo figura</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => applyFit(hideFrame ? 'geometry' : 'sheet', 'width')}
-                className="hidden h-8 items-center rounded-xl px-2 text-[11px] font-semibold hover:bg-black/5 sm:flex"
-              >
-                Ancho
-              </button>
-              <button
-                type="button"
-                onClick={() => applyFit(hideFrame ? 'geometry' : 'sheet', 'height')}
-                className="hidden h-8 items-center rounded-xl px-2 text-[11px] font-semibold hover:bg-black/5 sm:flex"
-              >
-                Alto
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRegionSelectMode((v) => !v);
-                  setActivePanel(null);
-                }}
-                title="Seleccionar región con el cursor"
-                className={`flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold ${
-                  regionSelectMode ? 'bg-blue-600 text-white' : 'hover:bg-black/5'
-                }`}
-              >
-                <Crop className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Región</span>
-              </button>
+            {/* Right: 4 Viewing Modes + Quick Utilities */}
+            <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-black/10 bg-white/95 p-1 text-[#0B0F19] shadow-lg backdrop-blur-md">
+              <div className="flex items-center rounded-xl bg-black/[0.04] p-0.5">
+                {(
+                  [
+                    ['continuo', 'Continuo'],
+                    ['individual', 'Individual'],
+                    ['figure', 'Figura'],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setViewMode(m)}
+                    className={`h-8 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                      viewMode === m
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'text-black/70 hover:text-black'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {viewMode !== 'continuo' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyFit(viewMode === 'figure' || hideFrame ? 'geometry' : 'sheet', 'contain')
+                    }
+                    title="Centrar y ajustar"
+                    className="hidden h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold hover:bg-black/5 sm:flex"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegionSelectMode((v) => !v);
+                      setActivePanel(null);
+                    }}
+                    title="Seleccionar región"
+                    className={`flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold ${
+                      regionSelectMode ? 'bg-blue-600 text-white' : 'hover:bg-black/5'
+                    }`}
+                  >
+                    <Crop className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={() => setHideFrame((v) => !v)}
                 title="Ocultar marcos y encabezados"
                 className={`flex h-8 items-center gap-1 rounded-xl px-2 text-[11px] font-bold ${
-                  hideFrame ? 'bg-slate-900 text-white' : 'hover:bg-black/5'
+                  hideFrame || viewMode === 'figure' ? 'bg-slate-900 text-white' : 'hover:bg-black/5'
                 }`}
               >
                 <EyeOff className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Sin marco</span>
               </button>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title="Pantalla completa"
+                className="hidden h-8 w-8 items-center justify-center rounded-xl hover:bg-black/5 sm:flex"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setTourOpen(true)}
-                title="Ver guía de Modo Calco"
+                title="Guía de Modo Calco"
                 className="flex h-8 w-8 items-center justify-center rounded-xl hover:bg-black/5"
               >
                 <HelpCircle className="h-4 w-4" />
               </button>
             </div>
-          </div>
+          </header>
+
+          {/* Non-blocking Exercise Transition Banner */}
+          {transitionBanner && (
+            <div className="pointer-events-none fixed top-16 left-1/2 z-30 -translate-x-1/2 animate-in fade-in slide-in-from-top-2 duration-200">
+              <div className="flex items-center gap-2 rounded-full border border-black/10 bg-slate-900/92 px-4 py-1.5 text-white shadow-xl backdrop-blur-md">
+                <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+                <span className="text-xs font-bold">{transitionBanner.title}</span>
+                <span className="text-[11px] text-white/65">· {transitionBanner.subtitle}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Up / Down Exercise Navigation Buttons */}
+          {groups.length > 1 && (
+            <div
+              className={`pointer-events-auto fixed right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl border border-black/10 bg-white/95 p-1.5 text-[#0B0F19] shadow-xl backdrop-blur-md transition-opacity duration-200 ${
+                controlsHidden ? 'opacity-0' : 'opacity-100'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={activeGroupIdx <= 0}
+                onClick={() => switchToGroup(activeGroupIdx - 1, 0)}
+                title="Ejercicio anterior (Alt+↑)"
+                aria-label="Ejercicio anterior"
+                className="flex h-10 w-10 items-center justify-center rounded-xl hover:bg-black/5 disabled:opacity-30"
+              >
+                <ChevronUp className="h-5 w-5" />
+              </button>
+              <span className="font-mono text-[10px] font-bold text-black/60">
+                {activeGroupIdx + 1}/{groups.length}
+              </span>
+              <button
+                type="button"
+                disabled={activeGroupIdx >= groups.length - 1}
+                onClick={() => switchToGroup(activeGroupIdx + 1, 0)}
+                title="Ejercicio siguiente (Alt+↓)"
+                aria-label="Ejercicio siguiente"
+                className="flex h-10 w-10 items-center justify-center rounded-xl hover:bg-black/5 disabled:opacity-30"
+              >
+                <ChevronDown className="h-5 w-5" />
+              </button>
+            </div>
+          )}
 
           {regionSelectMode && (
             <div className="pointer-events-none fixed top-16 left-1/2 z-20 -translate-x-1/2 rounded-full bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg">
@@ -906,7 +1197,7 @@ export function CalcoModeWorkspace({
             </div>
           )}
 
-          {/* Bottom Dock & Active Panel */}
+          {/* Exclusive Calco Bottom Dock */}
           <div
             className={`pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center p-2.5 pb-[max(12px,env(safe-area-inset-bottom))] transition-opacity duration-200 sm:p-3 ${
               controlsHidden ? 'opacity-0' : 'opacity-100'
@@ -1028,9 +1319,11 @@ export function CalcoModeWorkspace({
                   <span className="text-xs font-bold uppercase tracking-wider text-black/55">
                     Escala física y Calibración
                   </span>
-                  <span className="font-mono text-[11px] font-semibold text-blue-700">
-                    {physicalWcm} × {physicalHcm} cm (~1:{realRatioDenom.toFixed(1)})
-                  </span>
+                  {viewMode !== 'continuo' && (
+                    <span className="font-mono text-[11px] font-semibold text-blue-700">
+                      {physicalWcm} × {physicalHcm} cm (~1:{realRatioDenom.toFixed(1)})
+                    </span>
+                  )}
                 </div>
 
                 {calibrationStale && (
@@ -1084,7 +1377,6 @@ export function CalcoModeWorkspace({
                   </div>
                 </div>
 
-                {/* Paper Reference Overlay */}
                 <div className="mt-3.5 border-t border-black/10 pt-3">
                   <p className="text-[11px] font-semibold text-black/65">Márgenes de hoja guía</p>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1105,7 +1397,6 @@ export function CalcoModeWorkspace({
                   </div>
                 </div>
 
-                {/* Interactive Physical Screen Ruler */}
                 <div className="mt-3.5 border-t border-black/10 pt-3">
                   <div className="flex items-center justify-between text-xs font-semibold">
                     <span>Calibrar regla física (10 cm)</span>
@@ -1188,7 +1479,6 @@ export function CalcoModeWorkspace({
                   </button>
                 </div>
 
-                {/* Rotation */}
                 <div className="mt-3">
                   <div className="flex items-center justify-between text-xs font-semibold">
                     <span>Rotación</span>
@@ -1247,58 +1537,58 @@ export function CalcoModeWorkspace({
                   </div>
                 </div>
 
-                {/* Millimeter Nudging */}
-                <div className="mt-3.5 border-t border-black/10 pt-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold">Mover en milímetros (o flechas)</span>
-                    <div className="flex rounded-lg border border-black/15 p-0.5 text-[11px] font-bold">
-                      {([1, 5] as const).map((step) => (
-                        <button
-                          key={step}
-                          type="button"
-                          onClick={() => setNudgeStepMm(step)}
-                          className={`rounded-md px-2 py-0.5 ${
-                            nudgeStepMm === step ? 'bg-slate-900 text-white' : ''
-                          }`}
-                        >
-                          {step} mm
-                        </button>
-                      ))}
+                {viewMode !== 'continuo' && (
+                  <div className="mt-3.5 border-t border-black/10 pt-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold">Mover en milímetros</span>
+                      <div className="flex rounded-lg border border-black/15 p-0.5 text-[11px] font-bold">
+                        {([1, 5] as const).map((step) => (
+                          <button
+                            key={step}
+                            type="button"
+                            onClick={() => setNudgeStepMm(step)}
+                            className={`rounded-md px-2 py-0.5 ${
+                              nudgeStepMm === step ? 'bg-slate-900 text-white' : ''
+                            }`}
+                          >
+                            {step} mm
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="mt-2 flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => nudgeByMm(-nudgeStepMm, 0)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
+                      >
+                        <ArrowLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgeByMm(0, -nudgeStepMm)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgeByMm(0, nudgeStepMm)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgeByMm(nudgeStepMm, 0)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
+                      >
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
                     </div>
                   </div>
-                  <div className="mt-2 flex items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => nudgeByMm(-nudgeStepMm, 0)}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
-                    >
-                      <ArrowLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => nudgeByMm(0, -nudgeStepMm)}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => nudgeByMm(0, nudgeStepMm)}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
-                    >
-                      <ArrowDown className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => nudgeByMm(nudgeStepMm, 0)}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/15 hover:bg-black/5"
-                    >
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
+                )}
 
-                {/* Alignment Guides & Auto-Rotate */}
                 <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-black/10 pt-3">
                   <button
                     type="button"
@@ -1377,11 +1667,13 @@ export function CalcoModeWorkspace({
                       <span>{label}</span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[11px] text-black/45">
-                          {scene.categoryCounts[cat]}
+                          {activeScene.categoryCounts[cat]}
                         </span>
                         <input
                           type="checkbox"
-                          checked={cat === 'marco' ? !hideFrame && visibleCats.marco : visibleCats[cat]}
+                          checked={
+                            cat === 'marco' ? !hideFrame && visibleCats.marco : visibleCats[cat]
+                          }
                           onChange={(e) => {
                             if (cat === 'marco') setHideFrame(!e.target.checked);
                             setVisibleCats((prev) => ({ ...prev, [cat]: e.target.checked }));
@@ -1393,13 +1685,13 @@ export function CalcoModeWorkspace({
                   ))}
                 </div>
 
-                {scene.layers.length > 0 && (
+                {activeScene.layers.length > 0 && (
                   <div className="mt-3 border-t border-black/10 pt-2.5">
                     <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-black/45">
-                      Capas del DWG ({scene.layers.length})
+                      Capas del DWG ({activeScene.layers.length})
                     </p>
                     <div className="max-h-36 space-y-1 overflow-y-auto">
-                      {scene.layers.map((layer) => {
+                      {activeScene.layers.map((layer) => {
                         const visible = !hiddenLayers.has(layer.name);
                         return (
                           <label
@@ -1435,7 +1727,7 @@ export function CalcoModeWorkspace({
             )}
 
             {/* Panel: Regiones (Dibujos grandes) */}
-            {activePanel === 'tiles' && (
+            {activePanel === 'tiles' && viewMode !== 'continuo' && (
               <div className="pointer-events-auto mb-2 w-full max-w-md rounded-2xl border border-black/10 bg-white/96 p-4 text-[#0B0F19] shadow-2xl backdrop-blur-md">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-black/55">
@@ -1472,7 +1764,7 @@ export function CalcoModeWorkspace({
               </div>
             )}
 
-            {/* Main Bottom Light-Table Dock */}
+            {/* Compact Bottom Light-Table Dock */}
             <div className="pointer-events-auto flex max-w-[96vw] flex-wrap items-center justify-center gap-1 rounded-2xl border border-black/10 bg-white/95 p-1.5 text-[#0B0F19] shadow-xl backdrop-blur-md">
               <button
                 type="button"
@@ -1519,18 +1811,20 @@ export function CalcoModeWorkspace({
                 <span className="hidden sm:inline">Etapas</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setActivePanel((p) => (p === 'tiles' ? null : 'tiles'))}
-                className={`flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold ${
-                  activePanel === 'tiles' || tilesEnabled
-                    ? 'bg-slate-900 text-white'
-                    : 'hover:bg-black/5'
-                }`}
-              >
-                <Grid2x2 className="h-4 w-4" />
-                <span className="hidden sm:inline">Regiones</span>
-              </button>
+              {viewMode !== 'continuo' && (
+                <button
+                  type="button"
+                  onClick={() => setActivePanel((p) => (p === 'tiles' ? null : 'tiles'))}
+                  className={`flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold ${
+                    activePanel === 'tiles' || tilesEnabled
+                      ? 'bg-slate-900 text-white'
+                      : 'hover:bg-black/5'
+                  }`}
+                >
+                  <Grid2x2 className="h-4 w-4" />
+                  <span className="hidden sm:inline">Regiones</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1550,12 +1844,13 @@ export function CalcoModeWorkspace({
         </>
       )}
 
-      {/* Visual Thumbnail Exercise Selector */}
+      {/* Visual Hierarchy Exercise & Sheet Selector */}
       <CalcoExerciseDrawer
         open={exercisesDrawerOpen && !isLocked}
-        exercises={exercises}
-        activeTitle={scene.title}
-        onSelect={onSelectExerciseInCalco}
+        groups={groups}
+        activeGroupIdx={activeGroupIdx}
+        activeSheetIdx={activeSheetIdx}
+        onSelectGroupAndSheet={(gIdx, sIdx) => switchToGroup(gIdx, sIdx)}
         onClose={() => setExercisesDrawerOpen(false)}
       />
 

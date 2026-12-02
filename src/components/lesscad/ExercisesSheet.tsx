@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, FileDown, Focus, Search, X } from 'lucide-react';
+import { Check, FileDown, Focus, Search, SunMedium, X } from 'lucide-react';
 import type { CadTheme, ExerciseSheet } from '../../lesscad/types';
 
 interface ExercisesSheetProps {
@@ -11,6 +11,7 @@ interface ExercisesSheetProps {
   onClose: () => void;
   onSelectExercise: (exercise: ExerciseSheet) => void;
   onExportExercises: (ids: string[]) => void;
+  onOpenInCalco?: (exercise: ExerciseSheet) => void;
 }
 
 export function ExercisesSheet({
@@ -21,6 +22,7 @@ export function ExercisesSheet({
   onClose,
   onSelectExercise,
   onExportExercises,
+  onOpenInCalco,
 }: ExercisesSheetProps) {
   const [query, setQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string>('ALL');
@@ -273,6 +275,21 @@ export function ExercisesSheet({
                         <FileDown className="h-3.5 w-3.5 shrink-0" />
                         <span>PDF</span>
                       </button>
+                      {onOpenInCalco && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenInCalco(ex);
+                            onClose();
+                          }}
+                          title="Abrir en Modo Calco (mesa de luz)"
+                          aria-label={`Calcar ${ex.code}`}
+                          className="tactile-btn inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 text-[11px] font-bold text-amber-700 hover:bg-amber-500/20"
+                        >
+                          <SunMedium className="h-3.5 w-3.5 shrink-0" />
+                          <span>Calco</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

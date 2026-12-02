@@ -26,8 +26,10 @@ import {
   Ruler,
   Smartphone,
   Sun,
+  SunMedium,
   X,
 } from 'lucide-react';
+import { type CalcoSceneData, extractCalcoScene } from '../lesscad/calcoModel';
 import {
   DEFAULT_DWG_FILENAME,
   getSavedTheme,
@@ -57,6 +59,7 @@ import type {
   PdfScope,
   WorldBox2D,
 } from '../lesscad/types';
+import { CalcoModeWorkspace } from './lesscad/CalcoModeWorkspace';
 import { EditPalette } from './lesscad/EditPalette';
 import { EntityInspectorBar } from './lesscad/EntityInspectorBar';
 import { ExercisesSheet } from './lesscad/ExercisesSheet';
@@ -156,6 +159,23 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   } | null>(null);
   const [isInstalledApp, setIsInstalledApp] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
+
+  // Modo Calco (Digital Light Table)
+  const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
+
+  const openCalcoWithBounds = useCallback(
+    (title: string, bounds?: WorldBox2D | null) => {
+      const db = lessCadEngine.getDatabase();
+      if (!db) {
+        notifyStatus('Abre un plano primero para usar Modo Calco');
+        return;
+      }
+      const extracted = extractCalcoScene(db, title, bounds);
+      setCalcoScene(extracted);
+      onFullscreenChange?.(true);
+    },
+    [notifyStatus, onFullscreenChange]
+  );
 
   const triggerTourAction = useCallback((stepId: TourStepId) => {
     tourSeqRef.current += 1;
@@ -1225,6 +1245,16 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           <button
             type="button"
             onClick={() => {
+              openCalcoWithBounds('Región seleccionada', pendingRegionBox);
+              setPendingRegionBox(null);
+            }}
+            className="tactile-btn min-h-[40px] rounded-xl bg-amber-500 px-3 text-xs font-bold text-slate-950 hover:bg-amber-400"
+          >
+            Calcar
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setPdfInitialScope('region');
               setPdfModalOpen(true);
               setPendingRegionBox(null);
@@ -1463,6 +1493,26 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
               <button
                 type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setMeasureMenuOpen(false);
+                  const activeEx = exercises.find((e) => e.id === activeExerciseId);
+                  if (activeEx) {
+                    openCalcoWithBounds(`${activeEx.code} · ${activeEx.title}`, activeEx.bounds);
+                  } else {
+                    const vb = lessCadEngine.getCurrentViewBox();
+                    openCalcoWithBounds(displayTitle, vb);
+                  }
+                }}
+                title="Abrir en Modo Calco (mesa de luz)"
+                className="tactile-btn flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/12 px-2 text-xs font-bold text-amber-700 hover:bg-amber-500/20 sm:min-w-[44px] sm:px-2.5"
+              >
+                <SunMedium className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Calco</span>
+              </button>
+
+              <button
+                type="button"
                 data-tour="export-btn"
                 onClick={() => {
                   setMoreMenuOpen(false);
@@ -1603,6 +1653,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           setPdfInitialExercises(ids);
           setPdfModalOpen(true);
         }}
+        onOpenInCalco={(ex) =>
+          openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds)
+        }
       />
 
       <LayersSheet
@@ -1755,6 +1808,20 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           returnToPanMode();
         }}
       />
+      {/* Modo Calco (Digital Light Table Fullscreen Overlay) */}
+      {calcoScene && (
+        <CalcoModeWorkspace
+          scene={calcoScene}
+          exercises={exercises}
+          onSelectExerciseInCalco={(ex) =>
+            openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds)
+          }
+          onExit={() => {
+            setCalcoScene(null);
+            onFullscreenChange?.(false);
+          }}
+        />
+      )}
     </div>
   );
 }

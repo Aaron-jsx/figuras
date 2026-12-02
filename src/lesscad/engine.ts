@@ -2,6 +2,7 @@ import {
   AcApDocManager,
   AcApOpenViewMode,
   AcEdOpenMode,
+  AcEdViewMode,
   AcTrView2d,
   layoutBackgroundColorFromRgb,
 } from '@mlightcad/cad-simple-viewer';
@@ -23,6 +24,12 @@ import {
   setCachedExercises,
 } from './cache';
 import { detectExerciseSheets } from './exerciseDetector';
+import {
+  CadSpatialIndex,
+  type IndexedCircle,
+  type InspectedEntityInfo,
+  type SnapPoint,
+} from './spatialCad';
 import type {
   ActiveCommandPrompt,
   CadEngineStats,
@@ -74,6 +81,9 @@ export class LessCadEngine {
   private initialized = false;
   private currentFileName = DEFAULT_DWG_FILENAME;
   private currentFileSize = 0;
+  private spatialIndex = new CadSpatialIndex();
+  private viewHistory: WorldBox2D[] = [];
+  private initialModelBox: WorldBox2D | null = null;
 
   async init(container: HTMLElement, initialTheme: CadTheme): Promise<void> {
     this.container = container;
@@ -274,11 +284,41 @@ export class LessCadEngine {
       }
     }
 
-    // Ensure initial fit
+    // Index Model Space geometry for O(1) OSnap & entity inspection
+    this.spatialIndex.buildFromDatabase(db);
+    this.viewHistory = [];
+
+    // Compute initial safe extents with generous margin so floating bars never clip sheets
+    const extMin = db.extmin;
+    const extMax = db.extmax;
+    if (
+      extMin &&
+      extMax &&
+      Number.isFinite(extMin.x) &&
+      Number.isFinite(extMax.x) &&
+      extMax.x > extMin.x &&
+      extMax.y > extMin.y
+    ) {
+      this.initialModelBox = {
+        minX: extMin.x,
+        minY: extMin.y,
+        maxX: extMax.x,
+        maxY: extMax.y,
+      };
+    } else {
+      this.initialModelBox = null;
+    }
+
+    // Ensure initial fit with breathing room & activate Pan (drag) mode by default
     try {
       const view = this.getView();
       await view.waitUntilIdle?.();
-      view.zoomToFitDrawing(800);
+      this.setNavigationMode('pan');
+      if (this.initialModelBox) {
+        this.zoomToBox(this.initialModelBox, 0.24, false);
+      } else {
+        view.zoomToFitDrawing(800);
+      }
     } catch {
       // Fallback
     }
@@ -394,18 +434,96 @@ export class LessCadEngine {
     const db = this.getDatabase();
     if (!view || !db) return;
 
+    this.pushCurrentViewToHistory();
     view.activeLayoutBtrId = blockTableRecordId;
     await view.waitUntilIdle?.();
-    view.zoomToFitDrawing(600, blockTableRecordId);
+    const isModel = blockTableRecordId === db.tables.blockTable.modelSpace.objectId;
+    if (isModel && this.initialModelBox) {
+      this.zoomToBox(this.initialModelBox, 0.24, false);
+    } else {
+      view.zoomToFitDrawing(600, blockTableRecordId);
+      // Slight zoom-out margin so paper borders aren't clipped behind top/bottom floating bars
+      const vb = this.getCurrentViewBox();
+      if (vb) {
+        this.zoomToBox(vb, 0.22, false);
+      }
+    }
     this.applyTheme(this.theme);
   }
 
-  zoomToFit(): void {
-    const view = this.getView();
-    view.zoomToFitDrawing(500, view.activeLayoutBtrId);
+  setNavigationMode(mode: 'pan' | 'select'): void {
+    try {
+      const view = this.getView();
+      view.mode = mode === 'pan' ? AcEdViewMode.PAN : AcEdViewMode.SELECTION;
+    } catch {
+      // Ignore
+    }
   }
 
-  zoomToBox(box: WorldBox2D, marginRatio = 0.06): void {
+  getCurrentViewBox(): WorldBox2D | null {
+    try {
+      const view = this.getView();
+      const canvas = view.canvas;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const p1 = this.screenToWorld(rect.left, rect.top);
+      const p2 = this.screenToWorld(rect.right, rect.bottom);
+      if (!p1 || !p2) return null;
+      return {
+        minX: Math.min(p1.x, p2.x),
+        minY: Math.min(p1.y, p2.y),
+        maxX: Math.max(p1.x, p2.x),
+        maxY: Math.max(p1.y, p2.y),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private pushCurrentViewToHistory(): void {
+    const current = this.getCurrentViewBox();
+    if (!current) return;
+    this.viewHistory.push(current);
+    if (this.viewHistory.length > 24) {
+      this.viewHistory.shift();
+    }
+  }
+
+  canGoBackView(): boolean {
+    return this.viewHistory.length > 0;
+  }
+
+  goBackView(): boolean {
+    const prev = this.viewHistory.pop();
+    if (!prev) return false;
+    this.zoomToBox(prev, 0, false);
+    return true;
+  }
+
+  zoomToFit(): void {
+    this.pushCurrentViewToHistory();
+    const view = this.getView();
+    const db = this.getDatabase();
+    const isModel = db && view.activeLayoutBtrId === db.tables.blockTable.modelSpace.objectId;
+    if (isModel && this.initialModelBox) {
+      this.zoomToBox(this.initialModelBox, 0.24, false);
+      return;
+    }
+    view.zoomToFitDrawing(500, view.activeLayoutBtrId);
+    const vb = this.getCurrentViewBox();
+    if (vb) {
+      this.zoomToBox(vb, 0.22, false);
+    }
+  }
+
+  resetView(): void {
+    this.zoomToFit();
+  }
+
+  zoomToBox(box: WorldBox2D, marginRatio = 0.14, recordHistory = true): void {
+    if (recordHistory) {
+      this.pushCurrentViewToHistory();
+    }
     const view = this.getView();
     const db = this.getDatabase();
     if (db) {
@@ -488,6 +606,57 @@ export class LessCadEngine {
       return { x: pt.x, y: pt.y };
     } catch {
       return null;
+    }
+  }
+
+  worldToScreen(worldX: number, worldY: number): { x: number; y: number } | null {
+    try {
+      const view = this.getView();
+      const canvas = view.canvas;
+      const rect = canvas.getBoundingClientRect();
+      const pt = view.worldToScreen({ x: worldX, y: worldY });
+      return {
+        x: pt.x + rect.left,
+        y: pt.y + rect.top,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  getWorldToleranceForPixels(px = 16): number {
+    const p1 = this.screenToWorld(100, 100);
+    const p2 = this.screenToWorld(100 + px, 100);
+    if (!p1 || !p2) return 10;
+    return Math.max(0.5, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+  }
+
+  findNearestSnap(worldX: number, worldY: number, toleranceWorld: number): SnapPoint | null {
+    return this.spatialIndex.findNearestSnap(worldX, worldY, toleranceWorld);
+  }
+
+  findNearestCircleOrArc(
+    worldX: number,
+    worldY: number,
+    toleranceWorld: number
+  ): IndexedCircle | null {
+    return this.spatialIndex.findNearestCircleOrArc(worldX, worldY, toleranceWorld);
+  }
+
+  findNearestEntity(
+    worldX: number,
+    worldY: number,
+    toleranceWorld: number
+  ): InspectedEntityInfo | null {
+    return this.spatialIndex.findNearestEntity(worldX, worldY, toleranceWorld);
+  }
+
+  getInsunits(): number {
+    try {
+      const db = this.getDatabase();
+      return (db as unknown as { insunits?: number })?.insunits ?? 4;
+    } catch {
+      return 4;
     }
   }
 

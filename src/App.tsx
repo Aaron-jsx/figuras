@@ -30,8 +30,8 @@ const SECTIONS: Array<{
   },
   {
     id: 'cad',
-    label: 'LessCAD Studio',
-    mobileLabel: 'Studio',
+    label: 'LessCAD',
+    mobileLabel: 'LessCAD',
     tag: 'Núcleo CAD 2D/3D',
     icon: Box,
   },

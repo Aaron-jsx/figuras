@@ -64,6 +64,7 @@ export interface PdfExportConfig {
   selectedLayoutIds: string[];
   regionBox?: WorldBox2D | null;
   includeTitleBlockMeta?: boolean;
+  includeMeasurements?: boolean;
 }
 
 export interface ActiveCommandPrompt {

@@ -1,7 +1,8 @@
 import { acexPdfCreateGlyphProvider } from '@mlightcad/cad-pdf-core';
 import { AcDbDatabase } from '@mlightcad/data-model';
 import { type AcPdfExportOptions, exportDatabaseToPdf } from '@mlightcad/pdf-renderer';
-import { PDFDocument, PageSizes } from 'pdf-lib';
+import { PDFDocument, PageSizes, rgb, StandardFonts } from 'pdf-lib';
+import type { MeasurementRecord } from './measurements';
 import type {
   CadLayoutInfo,
   ExerciseSheet,
@@ -125,7 +126,8 @@ export async function generateVectorPdf(
   exercises: ExerciseSheet[],
   layouts: CadLayoutInfo[],
   title: string,
-  onProgress?: (pct: number, label: string) => void
+  onProgress?: (pct: number, label: string) => void,
+  measurements: MeasurementRecord[] = []
 ): Promise<Uint8Array> {
   const baseOpts = createBasePdfOptions(db, config, title);
   const modelBtrId = db.tables.blockTable.modelSpace.objectId;
@@ -238,8 +240,61 @@ export async function generateVectorPdf(
     paper,
     fit: 'extents',
   });
+  if (config.includeMeasurements && measurements.some((m) => m.visible)) {
+    const annotated = await stampMeasurementsSummary(bytes, measurements);
+    onProgress?.(100, 'PDF listo');
+    return annotated;
+  }
   onProgress?.(100, 'PDF listo');
   return bytes;
+}
+
+async function stampMeasurementsSummary(
+  pdfBytes: Uint8Array,
+  measurements: MeasurementRecord[]
+): Promise<Uint8Array> {
+  const visible = measurements.filter((m) => m.visible);
+  if (visible.length === 0) return pdfBytes;
+  const doc = await PDFDocument.load(pdfBytes);
+  const page = doc.getPages()[0];
+  if (!page) return pdfBytes;
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const boxW = 210;
+  const lineH = 11;
+  const boxH = 18 + Math.min(8, visible.length) * lineH;
+  const x = 18;
+  const y = 18;
+
+  page.drawRectangle({
+    x,
+    y,
+    width: boxW,
+    height: boxH,
+    color: rgb(1, 1, 1),
+    borderColor: rgb(0.12, 0.25, 0.68),
+    borderWidth: 0.75,
+    opacity: 0.92,
+  });
+
+  page.drawText('MEDICIONES REGISTRADAS', {
+    x: x + 8,
+    y: y + boxH - 12,
+    size: 7,
+    font,
+    color: rgb(0.12, 0.25, 0.68),
+  });
+
+  visible.slice(0, 8).forEach((m, idx) => {
+    page.drawText(`${idx + 1}. ${m.label}`, {
+      x: x + 8,
+      y: y + boxH - 23 - idx * lineH,
+      size: 6.5,
+      font,
+      color: rgb(0.08, 0.1, 0.15),
+    });
+  });
+
+  return doc.save({ useObjectStreams: true });
 }
 
 export function getPaperDimensionsDisplay(

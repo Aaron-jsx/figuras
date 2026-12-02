@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
   BookOpen,
+  Check,
   Crop,
+  Crosshair,
   FileDown,
   FolderOpen,
+  History,
   Layers,
   Loader2,
+  Magnet,
   Maximize2,
   Minimize2,
   Moon,
   MoreHorizontal,
+  MousePointerClick,
   Pencil,
   Play,
   RotateCcw,
@@ -25,6 +31,18 @@ import {
   saveTheme,
 } from '../lesscad/cache';
 import { formatCadError, lessCadEngine } from '../lesscad/engine';
+import {
+  type AreaUnit,
+  computeAngleDegrees,
+  computeDistance,
+  computePolygonAreaAndPerimeter,
+  formatAreaInUnit,
+  formatLength,
+  getUnitMeta,
+  type MeasurementRecord,
+  type WorldPoint2D,
+} from '../lesscad/measurements';
+import type { InspectedEntityInfo, SnapPoint } from '../lesscad/spatialCad';
 import type {
   ActiveCommandPrompt,
   CadEngineStats,
@@ -37,9 +55,15 @@ import type {
   WorldBox2D,
 } from '../lesscad/types';
 import { EditPalette } from './lesscad/EditPalette';
+import { EntityInspectorBar } from './lesscad/EntityInspectorBar';
 import { ExercisesSheet } from './lesscad/ExercisesSheet';
 import { LayersSheet } from './lesscad/LayersSheet';
 import { LessCadIntro } from './lesscad/LessCadIntro';
+import {
+  type ActiveMeasureTool,
+  MeasurementOverlay,
+} from './lesscad/MeasurementOverlay';
+import { MeasurementsSheet } from './lesscad/MeasurementsSheet';
 import { PdfExportModal } from './lesscad/PdfExportModal';
 
 interface LessCadWorkspaceProps {
@@ -52,6 +76,16 @@ interface DragRect {
   endX: number;
   endY: number;
 }
+
+const TOOL_GUIDANCE: Record<Exclude<ActiveMeasureTool, 'pan'>, string> = {
+  distance: 'Toca o haz clic en el primer y segundo punto',
+  area: 'Marca vértices y pulsa «Cerrar contorno» para medir área',
+  angle: 'Selecciona 1er punto, vértice central y 3er punto',
+  radius: 'Toca un círculo o arco para medir su radio y diámetro',
+  length: 'Toca una línea, arco o polilínea para medir su longitud',
+  coordinate: 'Toca cualquier punto para fijar sus coordenadas (X, Y)',
+  inspect: 'Toca una o varias entidades para ver sus propiedades',
+};
 
 export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -78,7 +112,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const notifyStatus = useCallback((msg: string) => {
     setStatusPill(msg);
     if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
-    statusTimerRef.current = window.setTimeout(() => setStatusPill(null), 2100);
+    statusTimerRef.current = window.setTimeout(() => setStatusPill(null), 2200);
   }, []);
 
   const [stats, setStats] = useState<CadEngineStats | null>(null);
@@ -87,9 +121,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const [exercises, setExercises] = useState<ExerciseSheet[]>([]);
   const [activeExerciseId, setActiveExerciseId] = useState<string | null>(null);
   const [layers, setLayers] = useState<CadLayerSnapshot[]>([]);
+  const [insunits, setInsunits] = useState<number>(4);
 
   const [exercisesOpen, setExercisesOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [measurementsOpen, setMeasurementsOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [measureMenuOpen, setMeasureMenuOpen] = useState(false);
 
@@ -101,6 +137,18 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const [dragRect, setDragRect] = useState<DragRect | null>(null);
   const [pendingRegionBox, setPendingRegionBox] = useState<WorldBox2D | null>(null);
   const [savedRegionBox, setSavedRegionBox] = useState<WorldBox2D | null>(null);
+
+  // CAD Navigation / Measurement / Inspection States
+  const [activeTool, setActiveTool] = useState<ActiveMeasureTool>('pan');
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [areaUnit, setAreaUnit] = useState<AreaUnit>('cm2');
+  const [measurements, setMeasurements] = useState<MeasurementRecord[]>([]);
+  const [selectedMeasurementId, setSelectedMeasurementId] = useState<string | null>(null);
+  const [draftPoints, setDraftPoints] = useState<WorldPoint2D[]>([]);
+  const [hoverWorld, setHoverWorld] = useState<WorldPoint2D | null>(null);
+  const [activeSnap, setActiveSnap] = useState<SnapPoint | null>(null);
+  const [loupeScreen, setLoupeScreen] = useState<{ x: number; y: number } | null>(null);
+  const [inspectedEntities, setInspectedEntities] = useState<InspectedEntityInfo[]>([]);
 
   const [activePrompt, setActivePrompt] = useState<ActiveCommandPrompt | null>(null);
 
@@ -115,9 +163,15 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       setExercises(result.exercises);
       setActiveLayoutBtrId(lessCadEngine.getActiveLayoutBtrId());
       setLayers(lessCadEngine.getLayers());
+      setInsunits(lessCadEngine.getInsunits());
       setActiveExerciseId(null);
       setSavedRegionBox(null);
       setPendingRegionBox(null);
+      setMeasurements([]);
+      setDraftPoints([]);
+      setInspectedEntities([]);
+      setActiveTool('pan');
+      lessCadEngine.setNavigationMode('pan');
     },
     []
   );
@@ -166,21 +220,38 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep canvas sized on window/orientation resize & handle desktop shortcuts
+  const returnToPanMode = useCallback(() => {
+    setActiveTool('pan');
+    setDraftPoints([]);
+    setHoverWorld(null);
+    setActiveSnap(null);
+    setLoupeScreen(null);
+    setRegionSelecting(false);
+    setDragRect(null);
+    lessCadEngine.setNavigationMode('pan');
+  }, []);
+
+  // Keep canvas sized & handle desktop keyboard shortcuts
   useEffect(() => {
     const onResize = () => lessCadEngine.resize();
     window.addEventListener('resize', onResize);
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
         return;
       }
       if (e.key === 'Escape') {
-        setRegionSelecting(false);
+        returnToPanMode();
         setMoreMenuOpen(false);
         setMeasureMenuOpen(false);
         setPendingRegionBox(null);
+        lessCadEngine.cancelActiveCommand();
         return;
       }
       if (mode === 'edit' || loading || errorMsg) return;
@@ -204,7 +275,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [errorMsg, exercises.length, loading, mode, notifyStatus]);
+  }, [errorMsg, exercises.length, loading, mode, notifyStatus, returnToPanMode]);
 
   // Sync browser fullscreen state
   useEffect(() => {
@@ -248,6 +319,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
   const handleSwitchLayout = async (layout: CadLayoutInfo) => {
     setActiveExerciseId(null);
+    returnToPanMode();
     await lessCadEngine.switchLayout(layout.blockTableRecordId);
     setActiveLayoutBtrId(layout.blockTableRecordId);
     notifyStatus(`Presentación: ${layout.name}`);
@@ -259,15 +331,24 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       setActiveLayoutBtrId(modelLayout.blockTableRecordId);
     }
     setActiveExerciseId(exercise.id);
-    lessCadEngine.zoomToBox(exercise.bounds, 0.08);
+    lessCadEngine.zoomToBox(exercise.bounds, 0.14);
     notifyStatus(`#${String(exercise.index).padStart(2, '0')} · ${exercise.code}`);
   };
 
   const handleResetView = () => {
     setActiveExerciseId(null);
-    lessCadEngine.zoomToFit();
+    lessCadEngine.resetView();
     setMoreMenuOpen(false);
     notifyStatus('Vista ajustada al plano');
+  };
+
+  const handleGoBackView = () => {
+    setMoreMenuOpen(false);
+    if (lessCadEngine.goBackView()) {
+      notifyStatus('Vista anterior restaurada');
+    } else {
+      notifyStatus('No hay vista anterior');
+    }
   };
 
   const handleOpenLocalFile = async (file: File) => {
@@ -300,6 +381,211 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const handleShowAllLayers = () => {
     lessCadEngine.setAllLayersOn();
     setLayers(lessCadEngine.getLayers());
+    notifyStatus('Todas las capas visibles');
+  };
+
+  const selectMeasureTool = (tool: ActiveMeasureTool) => {
+    setMeasureMenuOpen(false);
+    setMoreMenuOpen(false);
+    setDraftPoints([]);
+    setHoverWorld(null);
+    setActiveSnap(null);
+    setActiveTool(tool);
+    if (tool === 'pan') {
+      lessCadEngine.setNavigationMode('pan');
+    } else {
+      lessCadEngine.setNavigationMode('pan');
+    }
+  };
+
+  const resolveSnappedPoint = (clientX: number, clientY: number): {
+    world: WorldPoint2D;
+    snap: SnapPoint | null;
+  } | null => {
+    const raw = lessCadEngine.screenToWorld(clientX, clientY);
+    if (!raw) return null;
+    if (!snapEnabled) return { world: raw, snap: null };
+    const tol = lessCadEngine.getWorldToleranceForPixels(18);
+    const snap = lessCadEngine.findNearestSnap(raw.x, raw.y, tol);
+    return {
+      world: snap ? { x: snap.x, y: snap.y } : raw,
+      snap,
+    };
+  };
+
+  const commitAreaPolygon = (pts: WorldPoint2D[]) => {
+    if (pts.length < 3) return;
+    const { area, perimeter } = computePolygonAreaAndPerimeter(pts);
+    const rec: MeasurementRecord = {
+      id: `m-${Date.now()}`,
+      kind: 'area',
+      points: pts,
+      visible: true,
+      label: `${formatAreaInUnit(area, insunits, areaUnit)} (P: ${formatLength(
+        perimeter,
+        insunits
+      )})`,
+      primaryValue: area,
+      secondaryValue: perimeter,
+      createdAt: Date.now(),
+    };
+    setMeasurements((prev) => [rec, ...prev]);
+    setSelectedMeasurementId(rec.id);
+    setDraftPoints([]);
+    notifyStatus(`Área: ${formatAreaInUnit(area, insunits, areaUnit)}`);
+  };
+
+  // Interactive Tool Layer (for Distance, Area, Angle, Radius, Length, Coordinate, Inspect)
+  const handleToolPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const resolved = resolveSnappedPoint(e.clientX, e.clientY);
+    if (!resolved) return;
+    setHoverWorld(resolved.world);
+    setActiveSnap(resolved.snap);
+    if (e.pointerType === 'touch') {
+      setLoupeScreen({ x: e.clientX, y: e.clientY });
+    } else {
+      setLoupeScreen(null);
+    }
+  };
+
+  const handleToolPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    setLoupeScreen(null);
+    const resolved = resolveSnappedPoint(e.clientX, e.clientY);
+    if (!resolved) return;
+    const pt = resolved.world;
+
+    if (activeTool === 'distance') {
+      if (draftPoints.length === 0) {
+        setDraftPoints([pt]);
+      } else {
+        const p1 = draftPoints[0];
+        const { distance, dx, dy } = computeDistance(p1, pt);
+        const rec: MeasurementRecord = {
+          id: `m-${Date.now()}`,
+          kind: 'distance',
+          points: [p1, pt],
+          visible: true,
+          label: formatLength(distance, insunits),
+          primaryValue: distance,
+          deltaX: dx,
+          deltaY: dy,
+          createdAt: Date.now(),
+        };
+        setMeasurements((prev) => [rec, ...prev]);
+        setSelectedMeasurementId(rec.id);
+        setDraftPoints([]);
+        notifyStatus(`Distancia: ${formatLength(distance, insunits)}`);
+      }
+      return;
+    }
+
+    if (activeTool === 'area') {
+      setDraftPoints((prev) => [...prev, pt]);
+      return;
+    }
+
+    if (activeTool === 'angle') {
+      if (draftPoints.length < 2) {
+        setDraftPoints((prev) => [...prev, pt]);
+      } else {
+        const deg = computeAngleDegrees(draftPoints[0], draftPoints[1], pt);
+        const rec: MeasurementRecord = {
+          id: `m-${Date.now()}`,
+          kind: 'angle',
+          points: [draftPoints[0], draftPoints[1], pt],
+          visible: true,
+          label: `${deg.toFixed(2)}°`,
+          primaryValue: deg,
+          createdAt: Date.now(),
+        };
+        setMeasurements((prev) => [rec, ...prev]);
+        setSelectedMeasurementId(rec.id);
+        setDraftPoints([]);
+        notifyStatus(`Ángulo: ${deg.toFixed(2)}°`);
+      }
+      return;
+    }
+
+    if (activeTool === 'radius') {
+      const tol = lessCadEngine.getWorldToleranceForPixels(20);
+      const circle = lessCadEngine.findNearestCircleOrArc(pt.x, pt.y, tol);
+      if (!circle) {
+        notifyStatus('Toca el borde de un círculo o arco');
+        return;
+      }
+      const rec: MeasurementRecord = {
+        id: `m-${Date.now()}`,
+        kind: 'radius',
+        points: [pt],
+        center: { x: circle.cx, y: circle.cy },
+        visible: true,
+        radius: circle.r,
+        primaryValue: circle.r,
+        secondaryValue: circle.r * 2,
+        label: `R ${formatLength(circle.r, insunits)} · Ø ${formatLength(circle.r * 2, insunits)}`,
+        createdAt: Date.now(),
+      };
+      setMeasurements((prev) => [rec, ...prev]);
+      setSelectedMeasurementId(rec.id);
+      notifyStatus(rec.label);
+      return;
+    }
+
+    if (activeTool === 'length') {
+      const tol = lessCadEngine.getWorldToleranceForPixels(20);
+      const ent = lessCadEngine.findNearestEntity(pt.x, pt.y, tol);
+      if (!ent || ent.length === undefined) {
+        notifyStatus('Toca una línea, arco o polilínea');
+        return;
+      }
+      const rec: MeasurementRecord = {
+        id: `m-${Date.now()}`,
+        kind: 'length',
+        points: [pt],
+        visible: true,
+        primaryValue: ent.length,
+        label: `L: ${formatLength(ent.length, insunits)}`,
+        createdAt: Date.now(),
+      };
+      setMeasurements((prev) => [rec, ...prev]);
+      setSelectedMeasurementId(rec.id);
+      notifyStatus(rec.label);
+      return;
+    }
+
+    if (activeTool === 'coordinate') {
+      const label = `X: ${pt.x.toFixed(2)} · Y: ${pt.y.toFixed(2)}`;
+      const rec: MeasurementRecord = {
+        id: `m-${Date.now()}`,
+        kind: 'coordinate',
+        points: [pt],
+        visible: true,
+        primaryValue: pt.x,
+        secondaryValue: pt.y,
+        label,
+        createdAt: Date.now(),
+      };
+      setMeasurements((prev) => [rec, ...prev]);
+      setSelectedMeasurementId(rec.id);
+      notifyStatus(label);
+      return;
+    }
+
+    if (activeTool === 'inspect') {
+      const tol = lessCadEngine.getWorldToleranceForPixels(20);
+      const ent = lessCadEngine.findNearestEntity(pt.x, pt.y, tol);
+      if (!ent) {
+        notifyStatus('Ninguna entidad en ese punto');
+        return;
+      }
+      setInspectedEntities((prev) => {
+        if (e.shiftKey) {
+          const exists = prev.some((x) => x.id === ent.id);
+          return exists ? prev.filter((x) => x.id !== ent.id) : [...prev, ent];
+        }
+        return [ent];
+      });
+    }
   };
 
   // Interactive Region Selection Overlay handlers
@@ -347,6 +633,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     ? 'bg-[#141820]/92 text-slate-100 border-white/12 shadow-[0_12px_32px_rgba(0,0,0,0.45)]'
     : 'bg-white/94 text-[#0B0F19] border-slate-900/12 shadow-[0_12px_32px_rgba(15,23,42,0.10)]';
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
+  const unitMeta = getUnitMeta(insunits);
 
   const displayTitle = (stats?.fileName ?? DEFAULT_DWG_FILENAME).replace(/\.(dwg|dxf)$/i, '');
 
@@ -377,6 +664,98 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         className="absolute inset-0 h-full w-full touch-none"
       />
 
+      {/* Synchronized Vector SVG Overlay for Real Measurements & OSnap */}
+      {!loading && !errorMsg && (
+        <MeasurementOverlay
+          theme={theme}
+          activeTool={activeTool}
+          measurements={measurements}
+          draftPoints={draftPoints}
+          hoverWorld={hoverWorld}
+          activeSnap={activeSnap}
+          areaUnit={areaUnit}
+          insunits={insunits}
+          selectedMeasurementId={selectedMeasurementId}
+          onSelectMeasurement={(id) => {
+            setSelectedMeasurementId(id);
+            setMeasurementsOpen(true);
+          }}
+        />
+      )}
+
+      {/* Interactive Capture Layer when a Point/Measure/Inspect Tool is Active */}
+      {activeTool !== 'pan' && !regionSelecting && !loading && !errorMsg && (
+        <div
+          onPointerMove={handleToolPointerMove}
+          onPointerUp={handleToolPointerUp}
+          className="fixed inset-0 z-25 cursor-crosshair touch-none"
+        />
+      )}
+
+      {/* Mobile Touch Precision Loupe (appears above finger while placing measurement points) */}
+      {loupeScreen && hoverWorld && activeTool !== 'pan' && (
+        <div
+          className={`pointer-events-none fixed z-40 -translate-x-1/2 rounded-xl border px-3 py-1.5 font-mono-tabular text-[11px] font-bold shadow-xl backdrop-blur-md ${surfaceClass}`}
+          style={{
+            left: Math.max(84, Math.min(window.innerWidth - 84, loupeScreen.x)),
+            top: Math.max(76, loupeScreen.y - 78),
+          }}
+        >
+          <span>
+            X: {hoverWorld.x.toFixed(1)} · Y: {hoverWorld.y.toFixed(1)}
+          </span>
+          {activeSnap && (
+            <span className="ml-2 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] text-emerald-500 uppercase">
+              {activeSnap.kind}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Contextual Active Tool Guidance Bar (with obvious Cancel / Return to Pan button) */}
+      {activeTool !== 'pan' && !regionSelecting && !loading && !errorMsg && (
+        <div className="pointer-events-none fixed top-[calc(max(8px,env(safe-area-inset-top))+108px)] inset-x-0 z-30 flex justify-center px-3 sm:top-[116px]">
+          <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-2xl border border-blue-500/30 bg-[#0B0F19]/95 px-3 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-md">
+            <Crosshair className="h-3.5 w-3.5 shrink-0 text-teal-400" />
+            <span className="truncate">{TOOL_GUIDANCE[activeTool]}</span>
+
+            {activeTool === 'area' && draftPoints.length >= 3 && (
+              <button
+                type="button"
+                onClick={() => commitAreaPolygon(draftPoints)}
+                className="tactile-btn inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-teal-600 px-2.5 text-[11px] font-bold text-white"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Cerrar
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSnapEnabled((v) => !v)}
+              title="Activar/desactivar Object Snap"
+              className={`tactile-btn inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold ${
+                snapEnabled
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-white/10 text-slate-300'
+              }`}
+            >
+              <Magnet className="h-3 w-3" />
+              <span className="hidden sm:inline">Snap</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={returnToPanMode}
+              className="tactile-btn inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2.5 text-[11px] font-bold hover:bg-white/25"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Navegar</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Floating Top Architectural Context Bar */}
       <div
         className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-2.5 sm:px-5 ${
@@ -404,7 +783,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
           {/* Layout / Presentation Switcher */}
           {layouts.length > 0 && (
-            <div className="no-scrollbar flex max-w-[46vw] items-center gap-0.5 overflow-x-auto rounded-xl bg-current/6 p-0.5 sm:max-w-none">
+            <div className="no-scrollbar flex max-w-[44vw] items-center gap-0.5 overflow-x-auto rounded-xl bg-current/6 p-0.5 sm:max-w-none">
               {layouts.map((lay) => {
                 const active = lay.blockTableRecordId === activeLayoutBtrId;
                 return (
@@ -432,6 +811,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             <button
               type="button"
               onClick={() => setExercisesOpen(true)}
+              title="Explorar láminas y ejercicios (E)"
               className="tactile-btn inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold hover:bg-current/6"
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
@@ -449,6 +829,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               onClick={() => {
                 setMode('view');
                 lessCadEngine.cancelActiveCommand();
+                returnToPanMode();
               }}
               className={`tactile-btn min-h-[36px] rounded-[10px] px-2.5 text-[11px] font-semibold ${
                 mode === 'view'
@@ -460,7 +841,10 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             </button>
             <button
               type="button"
-              onClick={() => setMode('edit')}
+              onClick={() => {
+                returnToPanMode();
+                setMode('edit');
+              }}
               className={`tactile-btn inline-flex min-h-[36px] items-center gap-1 rounded-[10px] px-2.5 text-[11px] font-semibold ${
                 mode === 'edit'
                   ? 'bg-blue-600 text-white shadow-sm'
@@ -473,6 +857,40 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           </div>
         </div>
       </div>
+
+      {/* Desktop Live Coordinate & Unit Indicator */}
+      {!loading && !errorMsg && (
+        <div
+          className={`pointer-events-none fixed bottom-4 left-4 z-20 hidden items-center gap-2 rounded-xl border px-2.5 py-1 font-mono-tabular text-[10px] font-semibold backdrop-blur-md lg:flex ${surfaceClass}`}
+        >
+          <span>{activeTool === 'pan' ? 'NAVEGAR' : activeTool.toUpperCase()}</span>
+          <span className="opacity-30">|</span>
+          <span>UDS: {unitMeta.short}</span>
+          {hoverWorld && (
+            <>
+              <span className="opacity-30">|</span>
+              <span>
+                {hoverWorld.x.toFixed(1)}, {hoverWorld.y.toFixed(1)}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Entity Inspector Floating Card */}
+      {!loading && !errorMsg && (
+        <EntityInspectorBar
+          theme={theme}
+          entities={inspectedEntities}
+          insunits={insunits}
+          areaUnit={areaUnit}
+          onClear={() => setInspectedEntities([])}
+          onCopySummary={(txt) => {
+            navigator.clipboard?.writeText(txt);
+            notifyStatus('Propiedades copiadas');
+          }}
+        />
+      )}
 
       {/* Edit Mode Palette */}
       {mode === 'edit' && !loading && !errorMsg && (
@@ -527,8 +945,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           <button
             type="button"
             onClick={() => {
-              lessCadEngine.zoomToBox(pendingRegionBox, 0.04);
+              lessCadEngine.zoomToBox(pendingRegionBox, 0.08);
               setPendingRegionBox(null);
+              notifyStatus('Región ampliada');
             }}
             className="tactile-btn min-h-[40px] rounded-xl bg-blue-600 px-3.5 text-xs font-bold text-white"
           >
@@ -560,36 +979,70 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       {!loading && !errorMsg && (
         <div className="pointer-events-none fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-30 flex justify-center px-3">
           <div className="relative flex flex-col items-center">
-            {/* Measure Submenu */}
+            {/* Measure & Inspect Submenu */}
             {measureMenuOpen && (
               <div
-                className={`pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl border p-1 backdrop-blur-md ${surfaceClass}`}
+                className={`pointer-events-auto mb-2 grid max-w-[92vw] grid-cols-2 gap-1 rounded-2xl border p-1.5 backdrop-blur-md sm:grid-cols-4 ${surfaceClass}`}
               >
-                {[
-                  { cmd: 'MEASUREDISTANCE', label: 'Distancia' },
-                  { cmd: 'MEASUREAREA', label: 'Área' },
-                  { cmd: 'MEASUREANGLE', label: 'Ángulo' },
-                ].map((item) => (
+                {(
+                  [
+                    { id: 'distance', label: 'Distancia' },
+                    { id: 'area', label: 'Área / Perím.' },
+                    { id: 'angle', label: 'Ángulo' },
+                    { id: 'radius', label: 'Radio / Ø' },
+                    { id: 'length', label: 'Longitud' },
+                    { id: 'coordinate', label: 'Coordenada' },
+                    { id: 'inspect', label: 'Inspeccionar' },
+                  ] as Array<{ id: ActiveMeasureTool; label: string }>
+                ).map((item) => (
                   <button
-                    key={item.cmd}
+                    key={item.id}
                     type="button"
-                    onClick={() => {
-                      setMeasureMenuOpen(false);
-                      lessCadEngine.runCommand(item.cmd);
-                    }}
-                    className="tactile-btn min-h-[40px] rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
+                    onClick={() => selectMeasureTool(item.id)}
+                    className={`tactile-btn min-h-[40px] rounded-xl px-3 text-xs font-semibold ${
+                      activeTool === item.id
+                        ? 'bg-blue-600 text-white'
+                        : 'hover:bg-current/8'
+                    }`}
                   >
                     {item.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMeasureMenuOpen(false);
+                    setMeasurementsOpen(true);
+                  }}
+                  className="tactile-btn inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-current/12 px-3 text-xs font-semibold hover:bg-current/8"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  <span>Historial ({measurements.length})</span>
+                </button>
               </div>
             )}
 
             {/* More Options Popover */}
             {moreMenuOpen && (
               <div
-                className={`pointer-events-auto mb-2 grid min-w-[230px] grid-cols-1 gap-1 rounded-2xl border p-1.5 backdrop-blur-md ${surfaceClass}`}
+                className={`pointer-events-auto mb-2 grid min-w-[240px] grid-cols-1 gap-1 rounded-2xl border p-1.5 backdrop-blur-md ${surfaceClass}`}
               >
+                <button
+                  type="button"
+                  onClick={handleGoBackView}
+                  className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Vista anterior</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetView}
+                  className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Restablecer vista</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleToggleTheme}
@@ -609,14 +1062,6 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                     <Maximize2 className="h-4 w-4" />
                   )}
                   <span>{isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetView}
-                  className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  <span>Restablecer vista</span>
                 </button>
                 <button
                   type="button"
@@ -694,12 +1139,18 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setMoreMenuOpen(false);
                   setMeasureMenuOpen((v) => !v);
                 }}
-                title="Herramientas de medición"
+                title="Medir e inspeccionar entidades"
                 className={`tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold ${
-                  measureMenuOpen ? 'bg-blue-600 text-white' : 'hover:bg-current/8'
+                  measureMenuOpen || activeTool !== 'pan'
+                    ? 'bg-blue-600 text-white'
+                    : 'hover:bg-current/8'
                 }`}
               >
-                <Ruler className="h-4 w-4 shrink-0" />
+                {activeTool === 'inspect' ? (
+                  <MousePointerClick className="h-4 w-4 shrink-0" />
+                ) : (
+                  <Ruler className="h-4 w-4 shrink-0" />
+                )}
                 <span className="hidden sm:inline">Medir</span>
               </button>
 
@@ -752,7 +1203,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         )}
       </AnimatePresence>
 
-      {/* Cinematographic Descriptive-Geometry Intro (first load per session) */}
+      {/* Architectural Descriptive-Geometry Intro (first load per session) */}
       {showIntro && !errorMsg && (
         <LessCadIntro
           theme={theme}
@@ -852,6 +1303,49 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         onShowAll={handleShowAllLayers}
       />
 
+      <MeasurementsSheet
+        open={measurementsOpen}
+        theme={theme}
+        measurements={measurements}
+        areaUnit={areaUnit}
+        insunits={insunits}
+        onChangeAreaUnit={setAreaUnit}
+        onClose={() => setMeasurementsOpen(false)}
+        onFocus={(m) => {
+          if (m.points.length === 0) return;
+          const xs = m.points.map((p) => p.x);
+          const ys = m.points.map((p) => p.y);
+          const pad = 40;
+          lessCadEngine.zoomToBox(
+            {
+              minX: Math.min(...xs) - pad,
+              minY: Math.min(...ys) - pad,
+              maxX: Math.max(...xs) + pad,
+              maxY: Math.max(...ys) + pad,
+            },
+            0.25
+          );
+          setSelectedMeasurementId(m.id);
+          setMeasurementsOpen(false);
+        }}
+        onToggleVisibility={(id) =>
+          setMeasurements((prev) =>
+            prev.map((m) => (m.id === id ? { ...m, visible: !m.visible } : m))
+          )
+        }
+        onCopy={(m) => {
+          navigator.clipboard?.writeText(m.label);
+          notifyStatus('Medición copiada');
+        }}
+        onDelete={(id) =>
+          setMeasurements((prev) => prev.filter((m) => m.id !== id))
+        }
+        onClearAll={() => {
+          setMeasurements([]);
+          notifyStatus('Mediciones limpiadas');
+        }}
+      />
+
       <PdfExportModal
         open={pdfModalOpen}
         theme={theme}
@@ -859,6 +1353,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         exercises={exercises}
         layouts={layouts}
         regionBox={savedRegionBox}
+        measurements={measurements}
         initialScope={pdfInitialScope}
         initialExerciseIds={pdfInitialExercises}
         onClose={() => setPdfModalOpen(false)}

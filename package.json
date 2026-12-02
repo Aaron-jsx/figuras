@@ -23,6 +23,7 @@
     "@mlightcad/three-renderer": "^1.8.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/three": "^0.187.0",
+    "@velipso/polybool": "^2.0.11",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",

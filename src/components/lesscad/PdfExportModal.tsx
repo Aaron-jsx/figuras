@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatCadError, lessCadEngine } from '../../lesscad/engine';
+import type { MeasurementRecord } from '../../lesscad/measurements';
 import {
   downloadPdfBytes,
   generateVectorPdf,
@@ -35,6 +36,7 @@ interface PdfExportModalProps {
   exercises: ExerciseSheet[];
   layouts: CadLayoutInfo[];
   regionBox: WorldBox2D | null;
+  measurements?: MeasurementRecord[];
   initialScope?: PdfScope;
   initialExerciseIds?: string[];
   onClose: () => void;
@@ -69,6 +71,7 @@ export function PdfExportModal({
   exercises,
   layouts,
   regionBox,
+  measurements = [],
   initialScope = 'full',
   initialExerciseIds = [],
   onClose,
@@ -84,6 +87,7 @@ export function PdfExportModal({
     selectedExerciseIds: initialExerciseIds,
     selectedLayoutIds: layouts.filter((l) => !l.isModel).map((l) => l.id),
     regionBox,
+    includeMeasurements: true,
   });
 
   const [generating, setGenerating] = useState(false);
@@ -141,7 +145,8 @@ export function PdfExportModal({
         exercises,
         layouts,
         stem,
-        (pct, label) => setProgress({ pct, label })
+        (pct, label) => setProgress({ pct, label }),
+        measurements
       );
 
       setLastBytes(bytes);
@@ -518,6 +523,31 @@ export function PdfExportModal({
                 </select>
               </div>
             </div>
+
+            {measurements.some((m) => m.visible) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLastBytes(null);
+                  setConfig((p) => ({
+                    ...p,
+                    includeMeasurements: !p.includeMeasurements,
+                  }));
+                }}
+                className={`flex min-h-[40px] w-full items-center justify-between rounded-xl border px-3 text-xs font-semibold ${subBg}`}
+              >
+                <span>Incluir mediciones ({measurements.filter((m) => m.visible).length})</span>
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-md border ${
+                    config.includeMeasurements
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-current/25'
+                  }`}
+                >
+                  {config.includeMeasurements && <Check className="h-3.5 w-3.5" />}
+                </span>
+              </button>
+            )}
 
             {errorMsg && (
               <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-500">

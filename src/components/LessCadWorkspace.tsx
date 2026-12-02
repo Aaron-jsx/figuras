@@ -24,6 +24,7 @@ import {
   Play,
   RotateCcw,
   Ruler,
+  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
@@ -147,6 +148,14 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const tourPanStartRef = useRef<{ x: number; y: number } | null>(null);
   const tourTempMeasurementIdsRef = useRef<Set<string>>(new Set());
   const easterTapRef = useRef<{ count: number; last: number }>({ count: 0, last: 0 });
+
+  // PWA Install Prompt
+  const [installPrompt, setInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
+  const [isInstalledApp, setIsInstalledApp] = useState(false);
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
 
   const triggerTourAction = useCallback((stepId: TourStepId) => {
     tourSeqRef.current += 1;
@@ -301,6 +310,35 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     };
   }, [errorMsg, exercises.length, loading, mode, notifyStatus, returnToPanMode]);
 
+  // Listen for PWA beforeinstallprompt & standalone mode
+  useEffect(() => {
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((navigator as unknown as { standalone?: boolean }).standalone);
+    setIsInstalledApp(standalone);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+        }
+      );
+    };
+    const onAppInstalled = () => {
+      setIsInstalledApp(true);
+      setInstallPrompt(null);
+      notifyStatus('LessCAD instalada como aplicación');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, [notifyStatus]);
+
   // Sync browser fullscreen state
   useEffect(() => {
     const onFsChange = () => {
@@ -312,6 +350,24 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, [onFullscreenChange]);
+
+  const handleInstallApp = async () => {
+    setMoreMenuOpen(false);
+    if (installPrompt) {
+      try {
+        await installPrompt.prompt();
+        const choice = await installPrompt.userChoice;
+        if (choice.outcome === 'accepted') {
+          setInstallPrompt(null);
+          notifyStatus('Instalando LessCAD…');
+        }
+      } catch {
+        setInstallHelpOpen(true);
+      }
+      return;
+    }
+    setInstallHelpOpen(true);
+  };
 
   const handleToggleTheme = () => {
     const next: CadTheme = theme === 'light' ? 'dark' : 'light';
@@ -1277,6 +1333,16 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   <HelpCircle className="h-4 w-4" />
                   <span>Ver tutorial interactivo</span>
                 </button>
+                {!isInstalledApp && (
+                  <button
+                    type="button"
+                    onClick={handleInstallApp}
+                    className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl bg-blue-600/10 px-3 text-xs font-bold text-blue-600 hover:bg-blue-600/20"
+                  >
+                    <Smartphone className="h-4 w-4" />
+                    <span>Instalar aplicación</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -1382,6 +1448,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
               <button
                 type="button"
+                data-tour="more-btn"
                 onClick={() => {
                   setMeasureMenuOpen(false);
                   setMoreMenuOpen((v) => !v);
@@ -1579,6 +1646,66 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         onClose={() => setProjectSheetOpen(false)}
         onImportNewFile={() => fileInputRef.current?.click()}
       />
+
+      {/* iOS / Browser Install Guide Modal (fallback when native prompt isn't exposed) */}
+      <AnimatePresence>
+        {installHelpOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-center sm:p-4"
+            onClick={() => setInstallHelpOpen(false)}
+          >
+            <motion.div
+              role="dialog"
+              aria-label="Instalar LessCAD como aplicación"
+              initial={{ opacity: 0, transform: 'translate3d(0, 20px, 0)' }}
+              animate={{ opacity: 1, transform: 'translate3d(0, 0px, 0)' }}
+              exit={{ opacity: 0, transform: 'translate3d(0, 16px, 0)' }}
+              transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full rounded-t-3xl border p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-2xl sm:max-w-sm sm:rounded-2xl ${surfaceClass}`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white">
+                    <Smartphone className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-sm font-bold">Instalar LessCAD</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInstallHelpOpen(false)}
+                  aria-label="Cerrar"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl hover:bg-current/8"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3.5 space-y-2.5 text-xs leading-relaxed">
+                <p className={mutedText}>
+                  Para abrir LessCAD directo desde tu pantalla de inicio como aplicación:
+                </p>
+                <div className="rounded-xl border border-current/10 bg-current/[0.03] p-3">
+                  <p className="font-bold">En iPhone (Safari):</p>
+                  <p className={`mt-0.5 ${mutedText}`}>
+                    1. Toca el botón <strong>Compartir</strong> (cuadro con flecha ↑).<br />
+                    2. Elige <strong>«Añadir a pantalla de inicio»</strong>.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-current/10 bg-current/[0.03] p-3">
+                  <p className="font-bold">En Android (Chrome) o PC:</p>
+                  <p className={`mt-0.5 ${mutedText}`}>
+                    Abre el menú del navegador (⋮) y toca <strong>«Instalar aplicación»</strong> o <strong>«Añadir a pantalla de inicio»</strong>.
+                  </p>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <InteractiveTour
         open={tourOpen && !loading && !showIntro && !errorMsg}

@@ -1,0 +1,19 @@
+{
+  "name": "LessCAD",
+  "short_name": "LessCAD",
+  "description": "Visor y editor CAD profesional de geometría descriptiva, planos DWG y exportación PDF vectorial.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F8F7F3",
+  "theme_color": "#0B0F19",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ export type TourStepId =
   | 'back-to-pan'
   | 'reset'
   | 'export'
+  | 'install'
   | 'done';
 
 interface TourStepConfig {
@@ -120,6 +121,15 @@ const TOUR_STEPS: TourStepConfig[] = [
     messageMobile: 'Desde acá puedes descargar tus trabajos en PDF, arquitecta.',
     messageDesktop: 'Desde acá puedes descargar tus trabajos en PDF vectorial o imagen, arquitecta.',
     targetSelector: '[data-tour="export-btn"]',
+    gesture: 'point',
+    interactive: false,
+  },
+  {
+    id: 'install',
+    title: 'Instalar como app',
+    messageMobile: 'Y si quieres tener LessCAD directo en tu celular como una app, entra acá y toca «Instalar aplicación».',
+    messageDesktop: 'Y si quieres instalar LessCAD en tu compu como aplicación, entra acá y toca «Instalar aplicación».',
+    targetSelector: '[data-tour="more-btn"]',
     gesture: 'point',
     interactive: false,
   },

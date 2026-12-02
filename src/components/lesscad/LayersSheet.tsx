@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from 'motion/react';
 import { Eye, EyeOff, Lock, Unlock, X } from 'lucide-react';
 import type { CadLayerSnapshot, CadTheme } from '../../lesscad/types';
 
@@ -20,8 +21,6 @@ export function LayersSheet({
   onToggleLock,
   onShowAll,
 }: LayersSheetProps) {
-  if (!open) return null;
-
   const isDark = theme === 'dark';
   const surface = isDark
     ? 'bg-[#141820]/98 text-slate-100 border-white/10'
@@ -31,16 +30,26 @@ export function LayersSheet({
   const visibleCount = layers.filter((l) => l.isOn).length;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:justify-end sm:p-4"
-      onClick={onClose}
-    >
-      <aside
-        role="dialog"
-        aria-label="Control de capas CAD"
-        onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[82dvh] w-full flex-col rounded-t-3xl border shadow-2xl sm:h-[calc(100dvh-2rem)] sm:max-h-none sm:w-[360px] sm:rounded-2xl ${surface}`}
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:justify-end sm:p-4"
+          onClick={onClose}
+        >
+          <motion.aside
+            role="dialog"
+            aria-label="Control de capas CAD"
+            initial={{ opacity: 0, transform: 'translate3d(0, 24px, 0)' }}
+            animate={{ opacity: 1, transform: 'translate3d(0, 0px, 0)' }}
+            exit={{ opacity: 0, transform: 'translate3d(0, 16px, 0)' }}
+            transition={{ duration: 0.26, ease: [0.32, 0.72, 0, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className={`flex max-h-[82dvh] w-full flex-col rounded-t-3xl border shadow-2xl sm:h-[calc(100dvh-2rem)] sm:max-h-none sm:w-[360px] sm:rounded-2xl ${surface}`}
+          >
         <div className="flex items-center justify-between border-b border-current/10 px-4 py-3.5">
           <div>
             <h2 className="text-sm font-bold tracking-tight">Capas del plano</h2>
@@ -132,7 +141,9 @@ export function LayersSheet({
             </div>
           ))}
         </div>
-      </aside>
-    </div>
+          </motion.aside>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

@@ -87,6 +87,7 @@ export function PdfExportModal({
   });
 
   const [generating, setGenerating] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
   const [progress, setProgress] = useState({ pct: 0, label: '' });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -172,6 +173,8 @@ export function PdfExportModal({
             ? '-region'
             : '';
     downloadPdfBytes(bytes, `${stem}${suffix}.pdf`);
+    setDownloaded(true);
+    setTimeout(() => setDownloaded(false), 2200);
   };
 
   if (!open) return null;
@@ -648,10 +651,12 @@ export function PdfExportModal({
           >
             {generating ? (
               <Loader2 className="h-4 w-4 animate-spin" />
+            ) : downloaded ? (
+              <Check className="h-4 w-4" />
             ) : (
               <Download className="h-4 w-4" />
             )}
-            Descargar PDF
+            {downloaded ? 'PDF descargado' : 'Descargar PDF'}
           </button>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   Crop,
@@ -11,6 +12,7 @@ import {
   Moon,
   MoreHorizontal,
   Pencil,
+  Play,
   RotateCcw,
   Ruler,
   Scan,
@@ -37,6 +39,7 @@ import type {
 import { EditPalette } from './lesscad/EditPalette';
 import { ExercisesSheet } from './lesscad/ExercisesSheet';
 import { LayersSheet } from './lesscad/LayersSheet';
+import { LessCadIntro } from './lesscad/LessCadIntro';
 import { PdfExportModal } from './lesscad/PdfExportModal';
 
 interface LessCadWorkspaceProps {
@@ -62,6 +65,21 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const [loading, setLoading] = useState(true);
   const [loadProgress, setLoadProgress] = useState({ pct: 0, stage: 'Iniciando motor CAD…' });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('lesscad:intro-seen') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [statusPill, setStatusPill] = useState<string | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
+
+  const notifyStatus = useCallback((msg: string) => {
+    setStatusPill(msg);
+    if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = window.setTimeout(() => setStatusPill(null), 2100);
+  }, []);
 
   const [stats, setStats] = useState<CadEngineStats | null>(null);
   const [layouts, setLayouts] = useState<CadLayoutInfo[]>([]);
@@ -148,12 +166,45 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep canvas sized on window/orientation resize
+  // Keep canvas sized on window/orientation resize & handle desktop shortcuts
   useEffect(() => {
     const onResize = () => lessCadEngine.resize();
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        setRegionSelecting(false);
+        setMoreMenuOpen(false);
+        setMeasureMenuOpen(false);
+        setPendingRegionBox(null);
+        return;
+      }
+      if (mode === 'edit' || loading || errorMsg) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.ctrlKey && !e.metaKey) {
+        lessCadEngine.zoomToFit();
+        notifyStatus('Vista ajustada al plano');
+      } else if (k === 'l' && !e.ctrlKey && !e.metaKey) {
+        setLayers(lessCadEngine.getLayers());
+        setLayersOpen((v) => !v);
+      } else if (k === 'e' && !e.ctrlKey && !e.metaKey && exercises.length > 0) {
+        setExercisesOpen((v) => !v);
+      } else if (k === 'p' && !e.ctrlKey && !e.metaKey) {
+        setPdfInitialScope('full');
+        setPdfModalOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [errorMsg, exercises.length, loading, mode, notifyStatus]);
 
   // Sync browser fullscreen state
   useEffect(() => {
@@ -173,6 +224,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     saveTheme(next);
     lessCadEngine.applyTheme(next);
     setMoreMenuOpen(false);
+    notifyStatus(next === 'light' ? 'Tema papel albanene' : 'Tema mesa nocturna');
   };
 
   const handleToggleFullscreen = async () => {
@@ -198,6 +250,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     setActiveExerciseId(null);
     await lessCadEngine.switchLayout(layout.blockTableRecordId);
     setActiveLayoutBtrId(layout.blockTableRecordId);
+    notifyStatus(`Presentación: ${layout.name}`);
   };
 
   const handleSelectExercise = (exercise: ExerciseSheet) => {
@@ -207,12 +260,14 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
     }
     setActiveExerciseId(exercise.id);
     lessCadEngine.zoomToBox(exercise.bounds, 0.08);
+    notifyStatus(`#${String(exercise.index).padStart(2, '0')} · ${exercise.code}`);
   };
 
   const handleResetView = () => {
     setActiveExerciseId(null);
     lessCadEngine.zoomToFit();
     setMoreMenuOpen(false);
+    notifyStatus('Vista ajustada al plano');
   };
 
   const handleOpenLocalFile = async (file: File) => {
@@ -234,6 +289,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const handleToggleLayerVisibility = (layerName: string, nextOn: boolean) => {
     lessCadEngine.toggleLayerVisibility(layerName, nextOn);
     setLayers(lessCadEngine.getLayers());
+    notifyStatus(`Capa "${layerName}" ${nextOn ? 'visible' : 'oculta'}`);
   };
 
   const handleToggleLayerLock = (layerName: string, nextLocked: boolean) => {
@@ -333,8 +389,8 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           className={`pointer-events-auto flex max-w-full items-center gap-1.5 rounded-2xl border px-2.5 py-1.5 backdrop-blur-md sm:gap-2.5 ${surfaceClass}`}
         >
           {/* File Name & Entity Count */}
-          <div className="hidden min-w-0 items-center gap-2 pr-1 md:flex">
-            <span className="max-w-[200px] truncate text-xs font-bold tracking-tight">
+          <div className="hidden min-w-0 items-center gap-2 pr-1 lg:flex">
+            <span className="max-w-[180px] truncate text-xs font-bold tracking-tight">
               {displayTitle}
             </span>
             {stats && (
@@ -573,6 +629,17 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   <FolderOpen className="h-4 w-4" />
                   <span>Importar DWG / DXF…</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShowIntro(true);
+                  }}
+                  className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
+                >
+                  <Play className="h-4 w-4" />
+                  <span>Ver secuencia de inicio</span>
+                </button>
               </div>
             )}
 
@@ -583,7 +650,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               <button
                 type="button"
                 onClick={handleResetView}
-                title="Ajustar plano a pantalla"
+                title="Ajustar plano a pantalla (Z)"
                 className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold hover:bg-current/8"
               >
                 <Scan className="h-4 w-4 shrink-0" />
@@ -614,7 +681,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setLayers(lessCadEngine.getLayers());
                   setLayersOpen(true);
                 }}
-                title="Capas"
+                title="Control de capas (L)"
                 className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold hover:bg-current/8"
               >
                 <Layers className="h-4 w-4 shrink-0" />
@@ -645,7 +712,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   setPdfInitialExercises([]);
                   setPdfModalOpen(true);
                 }}
-                title="Exportar a PDF vectorial"
+                title="Exportar a PDF vectorial (P)"
                 className="tactile-btn flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
               >
                 <FileDown className="h-4 w-4 shrink-0" />
@@ -670,8 +737,41 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         </div>
       )}
 
-      {/* Loading Overlay */}
-      {loading && (
+      {/* Architectural Status Feedback Pill */}
+      <AnimatePresence>
+        {statusPill && !loading && !showIntro && (
+          <motion.div
+            initial={{ opacity: 0, transform: 'translate3d(0, 8px, 0) scale(0.96)' }}
+            animate={{ opacity: 1, transform: 'translate3d(0, 0px, 0) scale(1)' }}
+            exit={{ opacity: 0, transform: 'translate3d(0, 6px, 0) scale(0.96)' }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            className={`pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+74px)] left-1/2 z-30 -translate-x-1/2 rounded-xl border px-3 py-1.5 font-mono-tabular text-[11px] font-semibold backdrop-blur-md ${surfaceClass}`}
+          >
+            {statusPill}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Cinematographic Descriptive-Geometry Intro (first load per session) */}
+      {showIntro && !errorMsg && (
+        <LessCadIntro
+          theme={theme}
+          progressPct={loadProgress.pct}
+          stageLabel={loadProgress.stage}
+          isReady={!loading}
+          onFinish={() => {
+            try {
+              sessionStorage.setItem('lesscad:intro-seen', '1');
+            } catch {
+              // Ignore
+            }
+            setShowIntro(false);
+          }}
+        />
+      )}
+
+      {/* Compact Loading Overlay (subsequent local file imports) */}
+      {loading && !showIntro && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/25 p-4 backdrop-blur-xs">
           <div
             className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl ${surfaceClass}`}

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { MotionConfig } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { Box, Compass, Layers } from 'lucide-react';
 import { LessCadWorkspace } from './components/LessCadWorkspace';
 import { MaquetasWorkspace } from './components/MaquetasWorkspace';
@@ -115,15 +115,23 @@ export default function App() {
                       data-testid={`nav-${item.id}`}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => handleSelectSection(item.id)}
-                      className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 text-[11px] font-semibold whitespace-nowrap sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
+                      className={`tactile-btn relative inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-[10px] px-2.5 text-[11px] font-semibold whitespace-nowrap sm:min-h-[34px] sm:px-3.5 sm:text-xs ${
                         active
-                          ? 'bg-[#0B0F19] text-white shadow-sm'
+                          ? 'text-white'
                           : 'text-slate-700 hover:bg-white/80'
                       }`}
                     >
-                      <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                      <span className="hidden sm:inline">{item.label}</span>
-                      <span className="sm:hidden">{item.mobileLabel}</span>
+                      {active && (
+                        <motion.span
+                          layoutId="nav-active-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                          className="absolute inset-0 rounded-[10px] bg-[#0B0F19] shadow-sm"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      <span className="relative z-10 hidden sm:inline">{item.label}</span>
+                      <span className="relative z-10 sm:hidden">{item.mobileLabel}</span>
                     </button>
                   );
                 })}
@@ -137,15 +145,24 @@ export default function App() {
         )}
 
         {/* Active Workspace */}
-        <div className="h-full w-full">
-          {section === 'platonic' && (
-            <PlatonicWorkspace onFullscreenChange={setChromeHidden} />
-          )}
-          {section === 'maquetas' && <MaquetasWorkspace />}
-          {section === 'cad' && (
-            <LessCadWorkspace onFullscreenChange={setChromeHidden} />
-          )}
-        </div>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={section}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            className="h-full w-full"
+          >
+            {section === 'platonic' && (
+              <PlatonicWorkspace onFullscreenChange={setChromeHidden} />
+            )}
+            {section === 'maquetas' && <MaquetasWorkspace />}
+            {section === 'cad' && (
+              <LessCadWorkspace onFullscreenChange={setChromeHidden} />
+            )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

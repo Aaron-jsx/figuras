@@ -131,3 +131,37 @@ test('extractRectifiedDescriptor rejects non-catalog random noise patterns', () 
   // Random noise should never achieve high visual similarity
   assert.ok(matches[0].visualScore < 0.75);
 });
+
+test('analyzeCameraFrame detects real lines, intersections, and text mode matches OCR tokens', () => {
+  const catalog = loadRealCatalog();
+  const sample = catalog.find((c) => !c.isEmptyTemplate && c.keywords.includes('ARISTA'));
+  assert.ok(sample);
+
+  // Text mode with exact OCR tokens finds the matching sheet
+  const textMatches = matchDescriptorAgainstCatalog(
+    { edgeGrid: new Float32Array(384), densityGrid: new Float32Array(96), sharpness: 10 },
+    catalog,
+    sample.keywords.slice(0, 4),
+    'text'
+  );
+  assert.equal(textMatches[0].entry.id, sample.id);
+  assert.ok(textMatches[0].matchedTokens.length >= 2);
+
+  // Synthetic 240x170 white sheet with crisp horizontal + vertical + diagonal lines
+  const frame = new Uint8Array(240 * 170).fill(245);
+  // Dark border outside paper
+  for (let y = 0; y < 170; y++) {
+    for (let x = 0; x < 240; x++) {
+      if (x < 16 || x > 224 || y < 12 || y > 158) frame[y * 240 + x] = 40;
+    }
+  }
+  // Draw crisp horizontal & vertical intersecting lines on paper
+  for (let x = 40; x <= 180; x++) frame[80 * 240 + x] = 20;
+  for (let y = 30; y <= 130; y++) frame[y * 240 + 110] = 20;
+
+  const tracker = new VisionTemporalTracker();
+  const res = tracker.evaluate(frame, 240, 170, catalog, [], 'auto');
+  assert.ok(res.telemetry.quad !== null);
+  assert.ok(res.telemetry.lines.length >= 2);
+  assert.ok(res.telemetry.intersections.length >= 1);
+});

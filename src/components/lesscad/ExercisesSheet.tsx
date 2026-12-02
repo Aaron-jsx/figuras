@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, FileDown, Focus, Search, SunMedium, X } from 'lucide-react';
+import { Camera, Check, FileDown, Focus, Search, SunMedium, X } from 'lucide-react';
 import type { CadTheme, ExerciseSheet } from '../../lesscad/types';
 
 interface ExercisesSheetProps {
@@ -8,10 +8,12 @@ interface ExercisesSheetProps {
   theme: CadTheme;
   exercises: ExerciseSheet[];
   activeExerciseId: string | null;
+  externalFilterQuery?: string | null;
   onClose: () => void;
   onSelectExercise: (exercise: ExerciseSheet) => void;
   onExportExercises: (ids: string[]) => void;
   onOpenInCalco?: (exercise: ExerciseSheet) => void;
+  onOpenVision?: () => void;
 }
 
 export function ExercisesSheet({
@@ -19,12 +21,20 @@ export function ExercisesSheet({
   theme,
   exercises,
   activeExerciseId,
+  externalFilterQuery,
   onClose,
   onSelectExercise,
   onExportExercises,
   onOpenInCalco,
+  onOpenVision,
 }: ExercisesSheetProps) {
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (externalFilterQuery) {
+      setQuery(externalFilterQuery);
+    }
+  }, [externalFilterQuery]);
   const [activeTag, setActiveTag] = useState<string>('ALL');
   const [showTemplates, setShowTemplates] = useState(false);
   const [multiMode, setMultiMode] = useState(false);
@@ -144,18 +154,34 @@ export function ExercisesSheet({
         </div>
 
         <div className="space-y-2 border-b border-current/10 px-4 py-2.5">
-          <div className="relative">
-            <Search
-              className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 ${muted}`}
-            />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar lámina o tema…"
-              className={`w-full rounded-xl border py-2.5 pr-3 pl-9 text-sm outline-none focus:ring-2 focus:ring-blue-500/40 ${inputBg}`}
-            />
-          </div>
+          <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search
+                  className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 ${muted}`}
+                />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Buscar lámina o tema…"
+                  className={`w-full rounded-xl border py-2.5 pr-3 pl-9 text-sm outline-none focus:ring-2 focus:ring-blue-500/40 ${inputBg}`}
+                />
+              </div>
+              {onOpenVision && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenVision();
+                  }}
+                  title="Buscar con cámara (LessCAD Vision)"
+                  className="tactile-btn flex h-[42px] shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white shadow-sm hover:bg-slate-800 dark:bg-amber-500 dark:text-black"
+                >
+                  <Camera className="h-4 w-4" />
+                  <span className="hidden sm:inline">Buscar con cámara</span>
+                </button>
+              )}
+            </div>
 
           {templateCount > 0 && (
             <div className="flex items-center gap-1.5 rounded-xl bg-current/5 p-1">

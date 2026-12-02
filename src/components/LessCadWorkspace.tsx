@@ -170,6 +170,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [visionOpen, setVisionOpen] = useState(false);
+  const [visionFilterQuery, setVisionFilterQuery] = useState<string | null>(null);
 
   // Modo Calco (Digital Light Table) & Interactive Sheet Selection
   const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
@@ -1813,7 +1814,9 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         theme={theme}
         exercises={exercises}
         activeExerciseId={activeExerciseId}
+        externalFilterQuery={visionFilterQuery}
         onClose={() => setExercisesOpen(false)}
+        onOpenVision={() => setVisionOpen(true)}
         onSelectExercise={handleSelectExercise}
         onExportExercises={(ids) => {
           setExercisesOpen(false);
@@ -2044,6 +2047,10 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               setPdfModalOpen(true);
             }}
             onOpenExercises={() => setExercisesOpen(true)}
+            onFilterByMatch={(q) => {
+              setVisionFilterQuery(q);
+              setExercisesOpen(true);
+            }}
           />
         </Suspense>
       )}

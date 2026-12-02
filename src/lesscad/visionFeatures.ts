@@ -17,10 +17,29 @@ export interface VisionDescriptor {
   sharpness: number;
 }
 
+export interface DetectedLineSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  orientation: 'horizontal' | 'vertical' | 'diagonal';
+}
+
+export interface DetectedTextRegion {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface VisionOverlayTelemetry {
   quad: [Point2D, Point2D, Point2D, Point2D] | null;
   quadConfidence: number;
   keypoints: Point2D[];
+  lines: DetectedLineSegment[];
+  intersections: Point2D[];
+  textRegions: DetectedTextRegion[];
+  figureBox: { minX: number; minY: number; maxX: number; maxY: number } | null;
   sharpness: number;
   isBlurry: boolean;
   isLowLight: boolean;
@@ -275,10 +294,179 @@ export function analyzeCameraFrame(
 
   const sharpness = Math.round((lapSum / Math.max(1, lapCount)) * 10) / 10;
 
+  // Real Line Segment Detection (horizontal, vertical & 45-deg diagonal runs)
+  const lines: DetectedLineSegment[] = [];
+  const edgeRowThresh = 26;
+
+  // Horizontal runs
+  for (let y = 6; y < h - 6; y += 3) {
+    const ro = y * w;
+    let runStart = -1;
+    for (let x = 6; x < w - 6; x++) {
+      const gy = Math.abs(gray[ro + w + x] - gray[ro - w + x]);
+      if (gy > edgeRowThresh) {
+        if (runStart < 0) runStart = x;
+      } else {
+        if (runStart >= 0 && x - runStart >= 16) {
+          lines.push({
+            x1: runStart / w,
+            y1: y / h,
+            x2: x / w,
+            y2: y / h,
+            orientation: 'horizontal',
+          });
+        }
+        runStart = -1;
+      }
+    }
+  }
+
+  // Vertical runs
+  for (let x = 6; x < w - 6; x += 3) {
+    let runStart = -1;
+    for (let y = 6; y < h - 6; y++) {
+      const ro = y * w;
+      const gx = Math.abs(gray[ro + x + 1] - gray[ro + x - 1]);
+      if (gx > edgeRowThresh) {
+        if (runStart < 0) runStart = y;
+      } else {
+        if (runStart >= 0 && y - runStart >= 14) {
+          lines.push({
+            x1: x / w,
+            y1: runStart / h,
+            x2: x / w,
+            y2: y / h,
+            orientation: 'vertical',
+          });
+        }
+        runStart = -1;
+      }
+    }
+  }
+
+  // Diagonal runs (connecting strong nearby non-axis-aligned keypoints)
+  for (let i = 0; i < keypoints.length && lines.length < 75; i++) {
+    for (let j = i + 1; j < keypoints.length && lines.length < 75; j++) {
+      const a = keypoints[i];
+      const b = keypoints[j];
+      const dx = (b.x - a.x) * w;
+      const dy = (b.y - a.y) * h;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 18 || dist > 110) continue;
+      const ang = Math.abs(Math.atan2(dy, dx));
+      if (ang > 0.22 && ang < Math.PI / 2 - 0.22) {
+        // Verify midpoint has real edge support in frame
+        const mx = Math.round(((a.x + b.x) * 0.5) * w);
+        const my = Math.round(((a.y + b.y) * 0.5) * h);
+        const mIdx = my * w + mx;
+        if (mIdx > w && mIdx < gray.length - w) {
+          const mg =
+            Math.abs(gray[mIdx + 1] - gray[mIdx - 1]) +
+            Math.abs(gray[mIdx + w] - gray[mIdx - w]);
+          if (mg > 28) {
+            lines.push({
+              x1: a.x,
+              y1: a.y,
+              x2: b.x,
+              y2: b.y,
+              orientation: 'diagonal',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Real Geometric Intersections between detected line segments
+  const intersections: Point2D[] = [];
+  const clippedLines = lines.slice(0, 64);
+  for (let i = 0; i < clippedLines.length && intersections.length < 32; i++) {
+    const l1 = clippedLines[i];
+    for (let j = i + 1; j < clippedLines.length && intersections.length < 32; j++) {
+      const l2 = clippedLines[j];
+      if (l1.orientation === l2.orientation && l1.orientation !== 'diagonal') continue;
+      const denom =
+        (l1.x1 - l1.x2) * (l2.y1 - l2.y2) - (l1.y1 - l1.y2) * (l2.x1 - l2.x2);
+      if (Math.abs(denom) < 1e-6) continue;
+      const t =
+        ((l1.x1 - l2.x1) * (l2.y1 - l2.y2) - (l1.y1 - l2.y1) * (l2.x1 - l2.x2)) / denom;
+      const u =
+        -((l1.x1 - l1.x2) * (l1.y1 - l2.y1) - (l1.y1 - l1.y2) * (l1.x1 - l2.x1)) / denom;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+        const ix = l1.x1 + t * (l1.x2 - l1.x1);
+        const iy = l1.y1 + t * (l1.y2 - l1.y1);
+        if (!intersections.some((p) => Math.hypot(p.x - ix, p.y - iy) < 0.03)) {
+          intersections.push({ x: ix, y: iy });
+        }
+      }
+    }
+  }
+
+  // Real Text Region Detection (dense high-frequency horizontal character transitions)
+  const textRegions: DetectedTextRegion[] = [];
+  const blockW = 24;
+  const blockH = 12;
+  for (let by = 6; by < h - blockH - 4; by += blockH) {
+    for (let bx = 6; bx < w - blockW - 4; bx += blockW) {
+      let transitions = 0;
+      for (let y = by + 2; y < by + blockH - 2; y += 3) {
+        const ro = y * w;
+        for (let x = bx + 1; x < bx + blockW - 1; x += 2) {
+          if (Math.abs(gray[ro + x + 1] - gray[ro + x - 1]) > 24) {
+            transitions++;
+          }
+        }
+      }
+      if (transitions >= 12 && transitions <= 52) {
+        // Merge with adjacent horizontal text region if close
+        const nx = bx / w;
+        const ny = by / h;
+        const nw = blockW / w;
+        const nh = blockH / h;
+        const prev = textRegions.find(
+          (r) => Math.abs(r.y - ny) < nh * 0.6 && Math.abs(r.x + r.w - nx) < nw * 0.5
+        );
+        if (prev) {
+          prev.w = nx + nw - prev.x;
+        } else if (textRegions.length < 12) {
+          textRegions.push({ x: nx, y: ny, w: nw, h: nh });
+        }
+      }
+    }
+  }
+
+  // Compute tight inner geometric figure bounding box for Figura mode
+  let figureBox: VisionOverlayTelemetry['figureBox'] = null;
+  if (intersections.length >= 2 || keypoints.length >= 4) {
+    const pts = intersections.length >= 2 ? intersections : keypoints;
+    let fMinX = 1,
+      fMinY = 1,
+      fMaxX = 0,
+      fMaxY = 0;
+    for (const p of pts) {
+      if (p.x < fMinX) fMinX = p.x;
+      if (p.y < fMinY) fMinY = p.y;
+      if (p.x > fMaxX) fMaxX = p.x;
+      if (p.y > fMaxY) fMaxY = p.y;
+    }
+    if (fMaxX - fMinX > 0.12 && fMaxY - fMinY > 0.12) {
+      figureBox = {
+        minX: Math.max(0.02, fMinX - 0.06),
+        minY: Math.max(0.02, fMinY - 0.06),
+        maxX: Math.min(0.98, fMaxX + 0.06),
+        maxY: Math.min(0.98, fMaxY + 0.06),
+      };
+    }
+  }
+
   return {
     quad,
     quadConfidence: quadValid ? Math.min(1, paperRatio * 1.4) : 0,
     keypoints,
+    lines: clippedLines,
+    intersections,
+    textRegions,
+    figureBox,
     sharpness,
     isBlurry: sharpness < 4.2,
     isLowLight,

@@ -906,19 +906,24 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         </div>
       )}
 
-      {/* Floating Top Architectural Context Bar (aligned beside hamburger on mobile, centered below header on md+) */}
+      {/* Floating Top Architectural Context Bar (Single slim 44px row + lightweight chips below on mobile; 1 unified pill on lg+) */}
       <div
-        className={`pointer-events-none fixed inset-x-0 z-30 flex justify-end pr-2.5 sm:px-5 md:justify-center ${
+        className={`pointer-events-none fixed inset-x-0 z-30 flex flex-col items-stretch gap-1.5 px-2.5 md:items-center md:px-5 ${
           isFullscreen
-            ? 'top-[max(8px,env(safe-area-inset-top))] pl-2.5'
-            : 'top-[max(8px,env(safe-area-inset-top))] pl-[84px] md:top-[64px] md:pl-5'
+            ? 'top-[max(8px,env(safe-area-inset-top))]'
+            : 'top-[max(8px,env(safe-area-inset-top))] md:top-[64px]'
         }`}
       >
+        {/* Main 44px Top Row (on mobile sits cleanly beside the 72px hamburger button) */}
         <div
-          className={`pointer-events-auto relative flex w-full max-w-[440px] flex-col gap-1.5 rounded-2xl border p-1.5 backdrop-blur-md lg:w-auto lg:max-w-full lg:flex-row lg:items-center lg:gap-2 lg:px-2.5 lg:py-1.5 ${surfaceClass}`}
+          className={`flex items-center gap-1.5 lg:w-auto lg:justify-center ${
+            isFullscreen ? '' : 'pl-[78px] md:pl-0'
+          }`}
         >
-          {/* Row 1 (mobile/tablet): Project Selector + Ver/Editar */}
-          <div className="flex items-center justify-between gap-1.5 lg:contents">
+          <div
+            className={`pointer-events-auto flex h-[44px] w-full items-center gap-1 rounded-2xl border px-1.5 backdrop-blur-md lg:h-auto lg:w-auto lg:gap-2 lg:px-2.5 lg:py-1.5 ${surfaceClass}`}
+          >
+            {/* Project Selector */}
             <button
               type="button"
               data-tour="project-selector"
@@ -942,7 +947,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 }
               }}
               title="Cambiar o importar proyecto DWG/DXF"
-              className="tactile-btn inline-flex min-h-[38px] min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl bg-current/6 px-2.5 text-left text-[11px] font-bold hover:bg-current/10 lg:flex-initial lg:max-w-[220px]"
+              className="tactile-btn inline-flex h-[34px] min-w-0 flex-1 items-center justify-between gap-1 rounded-xl bg-current/6 px-2 text-left text-[11px] font-bold hover:bg-current/10 lg:flex-initial lg:max-w-[210px] lg:px-2.5"
             >
               <span className="flex min-w-0 items-center gap-1.5">
                 <FileCode2 className="h-3.5 w-3.5 shrink-0 text-blue-600" />
@@ -951,110 +956,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
             </button>
 
-            {/* View / Edit Mode Toggle (right side on mobile Row 1, end on desktop) */}
-            <div className="flex shrink-0 items-center rounded-xl bg-current/6 p-0.5 lg:order-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('view');
-                  lessCadEngine.cancelActiveCommand();
-                  returnToPanMode();
-                }}
-                className={`tactile-btn min-h-[34px] rounded-[10px] px-2.5 text-[11px] font-semibold ${
-                  mode === 'view'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'opacity-75 hover:opacity-100'
-                }`}
-              >
-                Ver
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  returnToPanMode();
-                  setMode('edit');
-                }}
-                className={`tactile-btn inline-flex min-h-[34px] items-center gap-1 rounded-[10px] px-2.5 text-[11px] font-semibold ${
-                  mode === 'edit'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'opacity-75 hover:opacity-100'
-                }`}
-              >
-                <Pencil className="h-3 w-3" />
-                <span>Editar</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Row 2 (mobile/tablet): Vista Selector + Ejercicios */}
-          <div className="grid grid-cols-2 gap-1.5 lg:contents">
-            {/* Mobile/Tablet Presentation Dropdown */}
-            {layouts.length > 0 && (
-              <div className="relative lg:hidden">
-                <button
-                  type="button"
-                  data-tour="layout-selector"
-                  onClick={() => {
-                    setLayoutMenuOpen((v) => !v);
-                    if (tourOpen && activeTourStep === 'layouts') {
-                      triggerTourAction('layouts');
-                    }
-                  }}
-                  aria-label="Cambiar de plano o presentación"
-                  className="tactile-btn flex min-h-[38px] w-full items-center justify-between gap-1 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold"
-                >
-                  <span className="flex min-w-0 items-center gap-1">
-                    <span className={`shrink-0 text-[10px] font-bold uppercase ${mutedText}`}>
-                      Vista:
-                    </span>
-                    <span className="truncate font-bold">
-                      {layouts.find((l) => l.blockTableRecordId === activeLayoutBtrId)?.name ?? 'Model'}
-                    </span>
-                  </span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
-                </button>
-
-                {layoutMenuOpen && (
-                  <div
-                    className={`absolute top-full left-0 z-50 mt-1.5 min-w-[220px] rounded-2xl border p-2 shadow-2xl backdrop-blur-md ${surfaceClass}`}
-                  >
-                    <p className={`px-2 pb-1.5 text-[10px] font-bold tracking-wider uppercase ${mutedText}`}>
-                      Cambiar plano / presentación
-                    </p>
-                    {layouts.map((lay) => {
-                      const active = lay.blockTableRecordId === activeLayoutBtrId;
-                      return (
-                        <button
-                          key={lay.id}
-                          type="button"
-                          onClick={() => {
-                            setLayoutMenuOpen(false);
-                            handleSwitchLayout(lay);
-                          }}
-                          className={`tactile-btn flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold ${
-                            active ? 'bg-blue-600 text-white' : 'hover:bg-current/8'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <span className="block truncate">{lay.name}</span>
-                            <span className={`block text-[10px] font-normal ${active ? 'text-blue-100' : mutedText}`}>
-                              {lay.isModel ? 'Plano completo' : 'Hoja de presentación'}
-                            </span>
-                          </div>
-                          {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Desktop Layout / Presentation Switcher */}
             {layouts.length > 0 && (
               <div
                 data-tour="layout-selector"
-                className="no-scrollbar hidden items-center gap-0.5 overflow-x-auto rounded-xl bg-current/6 p-0.5 lg:order-2 lg:flex"
+                className="no-scrollbar hidden items-center gap-0.5 overflow-x-auto rounded-xl bg-current/6 p-0.5 lg:flex"
               >
                 {layouts.map((lay) => {
                   const active = lay.blockTableRecordId === activeLayoutBtrId;
@@ -1078,7 +984,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               </div>
             )}
 
-            {/* Individual Exercises Quick Access (Always 100% visible, zero clipping) */}
+            {/* Desktop Exercises Button */}
             {exercises.length > 0 && (
               <button
                 type="button"
@@ -1091,7 +997,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   }
                 }}
                 title="Explorar y filtrar láminas y ejercicios (E)"
-                className="tactile-btn inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold hover:bg-current/6 lg:order-3 lg:w-auto lg:shrink-0"
+                className="tactile-btn hidden min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-current/12 px-2.5 text-[11px] font-semibold hover:bg-current/6 lg:inline-flex"
               >
                 <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
                 <span>Ejercicios</span>
@@ -1100,7 +1006,124 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 </span>
               </button>
             )}
+
+            {/* View / Edit Mode Toggle */}
+            <div className="flex shrink-0 items-center rounded-xl bg-current/6 p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('view');
+                  lessCadEngine.cancelActiveCommand();
+                  returnToPanMode();
+                }}
+                className={`tactile-btn min-h-[30px] rounded-[9px] px-2 text-[11px] font-semibold lg:min-h-[34px] lg:px-2.5 ${
+                  mode === 'view'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'opacity-75 hover:opacity-100'
+                }`}
+              >
+                Ver
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  returnToPanMode();
+                  setMode('edit');
+                }}
+                className={`tactile-btn inline-flex min-h-[30px] items-center gap-1 rounded-[9px] px-2 text-[11px] font-semibold lg:min-h-[34px] lg:px-2.5 ${
+                  mode === 'edit'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'opacity-75 hover:opacity-100'
+                }`}
+              >
+                <Pencil className="h-3 w-3" />
+                <span className="hidden sm:inline">Editar</span>
+              </button>
+            </div>
           </div>
+        </div>
+
+        {/* Mobile/Tablet Lightweight Floating Chips (No heavy outer box!) */}
+        <div className="flex items-center justify-center gap-1.5 lg:hidden">
+          {layouts.length > 0 && (
+            <div className="pointer-events-auto relative">
+              <button
+                type="button"
+                data-tour="layout-selector"
+                onClick={() => {
+                  setLayoutMenuOpen((v) => !v);
+                  if (tourOpen && activeTourStep === 'layouts') {
+                    triggerTourAction('layouts');
+                  }
+                }}
+                aria-label="Cambiar de plano o presentación"
+                className={`tactile-btn inline-flex h-[34px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold backdrop-blur-md ${surfaceClass}`}
+              >
+                <span className={`text-[10px] font-bold uppercase ${mutedText}`}>
+                  Vista:
+                </span>
+                <span className="max-w-[96px] truncate font-bold">
+                  {layouts.find((l) => l.blockTableRecordId === activeLayoutBtrId)?.name ?? 'Model'}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-65" />
+              </button>
+
+              {layoutMenuOpen && (
+                <div
+                  className={`absolute top-full left-0 z-50 mt-1.5 min-w-[220px] rounded-2xl border p-2 shadow-2xl backdrop-blur-md ${surfaceClass}`}
+                >
+                  <p className={`px-2 pb-1.5 text-[10px] font-bold tracking-wider uppercase ${mutedText}`}>
+                    Cambiar plano / presentación
+                  </p>
+                  {layouts.map((lay) => {
+                    const active = lay.blockTableRecordId === activeLayoutBtrId;
+                    return (
+                      <button
+                        key={lay.id}
+                        type="button"
+                        onClick={() => {
+                          setLayoutMenuOpen(false);
+                          handleSwitchLayout(lay);
+                        }}
+                        className={`tactile-btn flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold ${
+                          active ? 'bg-blue-600 text-white' : 'hover:bg-current/8'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="block truncate">{lay.name}</span>
+                          <span className={`block text-[10px] font-normal ${active ? 'text-blue-100' : mutedText}`}>
+                            {lay.isModel ? 'Plano completo' : 'Hoja de presentación'}
+                          </span>
+                        </div>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {exercises.length > 0 && (
+            <button
+              type="button"
+              data-tour="exercises-btn"
+              onClick={() => {
+                setLayoutMenuOpen(false);
+                setExercisesOpen(true);
+                if (tourOpen && activeTourStep === 'exercises') {
+                  triggerTourAction('exercises');
+                }
+              }}
+              className={`pointer-events-auto tactile-btn inline-flex h-[34px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold backdrop-blur-md ${surfaceClass}`}
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+              <span>Ejercicios</span>
+              <span className="font-mono-tabular rounded-md bg-blue-600/12 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
+                {exercises.length}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 

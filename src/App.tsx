@@ -85,14 +85,14 @@ export default function App() {
         {/* Detached Floating Architectural Header (Compact Hamburger on Mobile, Full Pill on Desktop) */}
         {!chromeHidden && (
           <>
-            {/* Mobile Compact Hamburger Trigger (saves vertical space for canvas) */}
+            {/* Mobile Compact Hamburger Trigger (exact 44px height aligned with top bar) */}
             <div className="fixed top-[max(8px,env(safe-area-inset-top))] left-2.5 z-40 md:hidden">
               <button
                 type="button"
                 aria-label={mobileMenuOpen ? 'Cerrar menú principal' : 'Abrir menú principal'}
                 aria-expanded={mobileMenuOpen}
                 onClick={() => setMobileMenuOpen((v) => !v)}
-                className="tactile-btn flex h-[42px] items-center gap-1.5 rounded-2xl border border-slate-900/12 bg-white/95 px-2 shadow-[0_10px_28px_rgba(15,23,42,0.12)] backdrop-blur-md"
+                className="tactile-btn flex h-[44px] items-center gap-1.5 rounded-2xl border border-slate-900/12 bg-white/95 px-2.5 shadow-[0_6px_20px_rgba(15,23,42,0.09)] backdrop-blur-md"
               >
                 <LessCadMark />
                 {mobileMenuOpen ? (

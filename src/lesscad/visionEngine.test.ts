@@ -4,13 +4,19 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   matchDescriptorAgainstCatalog,
+  matchMultiStageRectified,
   type VisionCatalogEntry,
   VisionTemporalTracker,
 } from './visionEngine';
 import {
   applyHomography,
+  chamferDistanceTransform,
+  computeOrientationHistogram,
+  computeOrientedEdgeDescriptor,
   extractRectifiedDescriptor,
+  type NormSegment,
   normalizePaperIllumination,
+  rasterizeNormSegments,
   rotateDescriptor180,
   solveHomography,
   VISION_RECT_H,
@@ -33,15 +39,40 @@ function loadRealCatalog(): VisionCatalogEntry[] {
       edgeGrid: number[];
       densityGrid: number[];
       topology?: number[];
+      orientGrid?: number[];
+      segments?: number[];
       keywords: string[];
     }>;
   };
-  return raw.entries.map((e) => ({
-    ...e,
-    edgeGrid: new Float32Array(e.edgeGrid),
-    densityGrid: new Float32Array(e.densityGrid),
-    topology: new Float32Array(e.topology ?? new Array(8).fill(0)),
-  }));
+  return raw.entries.map((e) => {
+    const segs: NormSegment[] = [];
+    for (let i = 0; i + 3 < (e.segments?.length ?? 0); i += 4) {
+      segs.push([
+        e.segments![i] / 255,
+        e.segments![i + 1] / 255,
+        e.segments![i + 2] / 255,
+        e.segments![i + 3] / 255,
+      ]);
+    }
+    const entry: VisionCatalogEntry = {
+      ...e,
+      edgeGrid: new Float32Array(e.edgeGrid),
+      densityGrid: new Float32Array(e.densityGrid),
+      topology: new Float32Array(e.topology ?? new Array(8).fill(0)),
+      orientGrid: e.orientGrid ? new Float32Array(e.orientGrid) : undefined,
+      segments: segs,
+    };
+    if (!entry.isEmptyTemplate && segs.length >= 4) {
+      const { mask, stroke } = rasterizeNormSegments(segs, VISION_RECT_W, VISION_RECT_H);
+      entry.refMask = mask;
+      entry.refDt = chamferDistanceTransform(mask, VISION_RECT_W, VISION_RECT_H);
+      entry.orientHist = computeOrientationHistogram(segs);
+      if (!entry.orientGrid) {
+        entry.orientGrid = computeOrientedEdgeDescriptor(stroke, VISION_RECT_W, VISION_RECT_H);
+      }
+    }
+    return entry;
+  });
 }
 
 test('solveHomography maps canonical rectangle corners onto tilted perspective quad', () => {
@@ -209,4 +240,45 @@ test('normalizePaperIllumination recovers faint pencil strokes across shadow gra
     'auto'
   );
   assert.ok(matches.every((m) => !m.entry.isEmptyTemplate));
+});
+
+test('5-stage hybrid matcher identifies independent shadowed sheets #1 with correspondences and rejects out-of-catalog frames', () => {
+  const catalog = loadRealCatalog();
+  const populated = catalog.filter(
+    (c) => !c.isEmptyTemplate && (c.segments?.length ?? 0) >= 24
+  );
+  assert.ok(populated.length >= 200);
+
+  // Test 5 independent sheets across the catalog with faint pencil + shadow gradient + 15% dropout
+  const picks = [populated[5], populated[45], populated[95], populated[145], populated[195]];
+  for (const target of picks) {
+    const keptSegs = target.segments!.filter((_, idx) => idx % 7 !== 0);
+    const { mask } = rasterizeNormSegments(keptSegs, VISION_RECT_W, VISION_RECT_H);
+    const frame = new Uint8Array(VISION_RECT_W * VISION_RECT_H);
+    for (let y = 0; y < VISION_RECT_H; y++) {
+      for (let x = 0; x < VISION_RECT_W; x++) {
+        const idx = y * VISION_RECT_W + x;
+        const paper = Math.round(145 + (x / VISION_RECT_W) * 85);
+        frame[idx] = mask[idx] ? Math.max(20, paper - 95) : paper;
+      }
+    }
+    const norm = normalizePaperIllumination(frame, VISION_RECT_W, VISION_RECT_H, true, 1.0);
+    const cands = matchMultiStageRectified(norm, catalog, [], 'auto');
+    assert.equal(cands[0]?.entry.id, target.id);
+    assert.ok((cands[0]?.chamferScore ?? 0) >= 0.4);
+    assert.ok((cands[0]?.correspondences?.length ?? 0) >= 4);
+  }
+
+  // Out-of-catalog rejection: sharp non-catalog random diagonal crosshatch
+  const nonCatalog = new Uint8Array(240 * 170).fill(235);
+  for (let i = 0; i < 160; i++) {
+    const x = 40 + (i % 80);
+    const y = 30 + Math.floor(i / 2);
+    nonCatalog[y * 240 + x] = 40;
+    nonCatalog[y * 240 + (200 - x)] = 40;
+  }
+  const tracker = new VisionTemporalTracker();
+  const resNeg = tracker.evaluate(nonCatalog, 240, 170, catalog, [], 'auto');
+  assert.equal(resNeg.status, 'rejected');
+  assert.equal(resNeg.candidates.length, 0);
 });

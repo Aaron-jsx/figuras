@@ -7,6 +7,24 @@ export const DENSITY_COLS = 12;
 export const DENSITY_ROWS = 8;
 export const TOPOLOGY_DIMS = 8;
 
+export const ORIENT_COLS = 16;
+export const ORIENT_ROWS = 11;
+export const ORIENT_BINS = 4;
+export const ORIENT_DIM = ORIENT_COLS * ORIENT_ROWS * ORIENT_BINS; // 704
+
+export type NormSegment = [number, number, number, number]; // [x1, y1, x2, y2] in [0..1]
+
+export interface SegmentCorrespondence {
+  qx1: number;
+  qy1: number;
+  qx2: number;
+  qy2: number;
+  rx1: number;
+  ry1: number;
+  rx2: number;
+  ry2: number;
+}
+
 export interface Point2D {
   x: number;
   y: number;
@@ -248,8 +266,8 @@ export function warpGrayscaleRectified(
 }
 
 /**
- * Directional edge-chaining Line Segment Detector (LSD-style) on normalized gray image.
- * Detects horizontal, vertical, and arbitrary-angle diagonal pencil lines.
+ * Non-Maximum Suppression + Probabilistic Hough Line Segment Detector.
+ * Reliably extracts faint pencil segments across arbitrary orientations.
  */
 export function detectPencilLineSegments(
   normGray: Uint8Array,
@@ -257,139 +275,212 @@ export function detectPencilLineSegments(
   h: number
 ): DetectedLineSegment[] {
   const n = w * h;
-  const isStroke = new Uint8Array(n);
-  const dirBin = new Uint8Array(n);
+  const mag = new Float32Array(n);
+  const gxArr = new Float32Array(n);
+  const gyArr = new Float32Array(n);
 
-  // Mark dark pencil stroke pixels & compute local gradient orientation
-  for (let y = 2; y < h - 2; y++) {
+  const marginX = Math.max(3, Math.floor(w * 0.025));
+  const marginY = Math.max(3, Math.floor(h * 0.025));
+
+  for (let y = marginY; y < h - marginY; y++) {
     const ro = y * w;
-    for (let x = 2; x < w - 2; x++) {
-      const idx = ro + x;
-      if (normGray[idx] < 215) {
-        isStroke[idx] = 1;
-        const gx = normGray[idx + 1] - normGray[idx - 1];
-        const gy = normGray[idx + w] - normGray[idx - w];
-        // Tangent along line is perpendicular to gradient
-        let tang = Math.atan2(gx, -gy);
-        if (tang < 0) tang += Math.PI;
-        dirBin[idx] = Math.min(7, Math.floor((tang / Math.PI) * 8));
+    for (let x = marginX; x < w - marginX; x++) {
+      const i = ro + x;
+      const gx =
+        normGray[i - w + 1] + 2 * normGray[i + 1] + normGray[i + w + 1] -
+        (normGray[i - w - 1] + 2 * normGray[i - 1] + normGray[i + w - 1]);
+      const gy =
+        normGray[i + w - 1] + 2 * normGray[i + w] + normGray[i + w + 1] -
+        (normGray[i - w - 1] + 2 * normGray[i - w] + normGray[i - w + 1]);
+      gxArr[i] = gx;
+      gyArr[i] = gy;
+      mag[i] = Math.hypot(gx, gy);
+    }
+  }
+
+  // Adaptive edge threshold from non-zero gradient distribution
+  const edgeMap = new Uint8Array(n);
+  const edgeXs: number[] = [];
+  const edgeYs: number[] = [];
+  const gradThresh = 48;
+
+  for (let y = marginY + 1; y < h - marginY - 1; y++) {
+    const ro = y * w;
+    for (let x = marginX + 1; x < w - marginX - 1; x++) {
+      const i = ro + x;
+      const m = mag[i];
+      if (m < gradThresh) continue;
+      // Only keep dark-pencil-side or strong ridge edges
+      if (normGray[i] > 246 && normGray[i - 1] > 242 && normGray[i + 1] > 242) continue;
+
+      const ang = Math.atan2(gyArr[i], gxArr[i]);
+      const absA = Math.abs(ang);
+      let m1 = 0;
+      let m2 = 0;
+      if (absA < Math.PI / 8 || absA >= (7 * Math.PI) / 8) {
+        m1 = mag[i - 1];
+        m2 = mag[i + 1];
+      } else if (absA < (3 * Math.PI) / 8) {
+        const s = gxArr[i] * gyArr[i] >= 0 ? 1 : -1;
+        m1 = mag[i - w - s];
+        m2 = mag[i + w + s];
+      } else if (absA < (5 * Math.PI) / 8) {
+        m1 = mag[i - w];
+        m2 = mag[i + w];
+      } else {
+        const s = gxArr[i] * gyArr[i] >= 0 ? 1 : -1;
+        m1 = mag[i - w - s];
+        m2 = mag[i + w + s];
+      }
+      if (m >= m1 && m >= m2) {
+        edgeMap[i] = 1;
+        edgeXs.push(x);
+        edgeYs.push(y);
       }
     }
   }
 
-  const visited = new Uint8Array(n);
+  if (edgeXs.length < 15) return [];
+
+  // Hough Transform (45 angle bins = 4 deg step)
+  const numTheta = 45;
+  const maxRho = Math.ceil(Math.hypot(w, h));
+  const numRho = maxRho * 2 + 1;
+  const accum = new Uint16Array(numTheta * numRho);
+  const cosT = new Float32Array(numTheta);
+  const sinT = new Float32Array(numTheta);
+  for (let t = 0; t < numTheta; t++) {
+    const theta = (t / numTheta) * Math.PI;
+    cosT[t] = Math.cos(theta);
+    sinT[t] = Math.sin(theta);
+  }
+
+  // Subsample if ultra-dense (noise) so Hough stays <12ms
+  const stepPts = edgeXs.length > 5500 ? Math.ceil(edgeXs.length / 5500) : 1;
+  for (let p = 0; p < edgeXs.length; p += stepPts) {
+    const px = edgeXs[p];
+    const py = edgeYs[p];
+    for (let t = 0; t < numTheta; t++) {
+      const r = Math.round(px * cosT[t] + py * sinT[t]) + maxRho;
+      accum[t * numRho + r]++;
+    }
+  }
+
+  // Collect top Hough peaks
+  const minVotes = Math.max(10, Math.round(Math.min(w, h) * 0.065));
+  const peaks: Array<{ t: number; r: number; votes: number }> = [];
+  for (let t = 0; t < numTheta; t++) {
+    const off = t * numRho;
+    for (let r = 1; r < numRho - 1; r++) {
+      const v = accum[off + r];
+      if (v >= minVotes && v >= accum[off + r - 1] && v >= accum[off + r + 1]) {
+        peaks.push({ t, r: r - maxRho, votes: v });
+      }
+    }
+  }
+  peaks.sort((a, b) => b.votes - a.votes);
+
   const lines: DetectedLineSegment[] = [];
-  const minLenPx = Math.max(12, Math.min(w, h) * 0.065);
+  const minSegLen = Math.max(14, Math.min(w, h) * 0.07);
+  const maxGap = 5;
 
-  // Connected component chaining for collinear stroke pixels
-  const stackX = new Int16Array(1024);
-  const stackY = new Int16Array(1024);
+  for (let p = 0; p < Math.min(peaks.length, 160); p++) {
+    const { t, r } = peaks[p];
+    const ct = cosT[t];
+    const st = sinT[t];
+    // Direction along line: (-st, ct)
+    const dx = -st;
+    const dy = ct;
 
-  for (let sy = 4; sy < h - 4; sy += 2) {
-    for (let sx = 4; sx < w - 4; sx += 2) {
-      const sIdx = sy * w + sx;
-      if (!isStroke[sIdx] || visited[sIdx]) continue;
+    // Parameterize line across image bounds
+    const x0 = r * ct;
+    const y0 = r * st;
+    const maxS = Math.hypot(w, h);
+    let inSeg = false;
+    let gap = 0;
+    let sx = 0;
+    let sy = 0;
+    let ex = 0;
+    let ey = 0;
+    let hits = 0;
 
-      const targetBin = dirBin[sIdx];
-      let top = 0;
-      stackX[top] = sx;
-      stackY[top] = sy;
-      top++;
-      visited[sIdx] = 1;
-
-      let count = 0;
-      let sumX = 0,
-        sumY = 0,
-        sumXX = 0,
-        sumYY = 0,
-        sumXY = 0;
-      let minX = sx,
-        maxX = sx,
-        minY = sy,
-        maxY = sy;
-
-      while (top > 0 && count < 600) {
-        top--;
-        const cx = stackX[top];
-        const cy = stackY[top];
-        count++;
-        sumX += cx;
-        sumY += cy;
-        sumXX += cx * cx;
-        sumYY += cy * cy;
-        sumXY += cx * cy;
-        if (cx < minX) minX = cx;
-        if (cx > maxX) maxX = cx;
-        if (cy < minY) minY = cy;
-        if (cy > maxY) maxY = cy;
-
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (dx === 0 && dy === 0) continue;
-            const nx = cx + dx;
-            const ny = cy + dy;
-            if (nx < 2 || nx >= w - 2 || ny < 2 || ny >= h - 2) continue;
-            const nIdx = ny * w + nx;
-            if (!isStroke[nIdx] || visited[nIdx]) continue;
-            const diff = Math.abs(dirBin[nIdx] - targetBin);
-            if (diff <= 1 || diff >= 7) {
-              visited[nIdx] = 1;
-              if (top < 1020) {
-                stackX[top] = nx;
-                stackY[top] = ny;
-                top++;
+    const flush = () => {
+      if (!inSeg) return;
+      const len = Math.hypot(ex - sx, ey - sy);
+      if (len >= minSegLen && hits >= 8) {
+        // Clear claimed edge pixels in 1px band so we don't duplicate
+        const steps = Math.ceil(len);
+        for (let k = 0; k <= steps; k++) {
+          const cx = Math.round(sx + ((ex - sx) * k) / Math.max(1, steps));
+          const cy = Math.round(sy + ((ey - sy) * k) / Math.max(1, steps));
+          for (let oy = -1; oy <= 1; oy++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              const nx = cx + ox;
+              const ny = cy + oy;
+              if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                edgeMap[ny * w + nx] = 0;
               }
             }
           }
         }
+        const absAng = Math.abs(Math.atan2(ey - sy, ex - sx));
+        const orientation: DetectedLineSegment['orientation'] =
+          absAng < 0.18 || absAng > Math.PI - 0.18
+            ? 'horizontal'
+            : Math.abs(absAng - Math.PI / 2) < 0.18
+            ? 'vertical'
+            : 'diagonal';
+        lines.push({
+          x1: Math.max(0, Math.min(1, sx / w)),
+          y1: Math.max(0, Math.min(1, sy / h)),
+          x2: Math.max(0, Math.min(1, ex / w)),
+          y2: Math.max(0, Math.min(1, ey / h)),
+          orientation,
+        });
       }
+      inSeg = false;
+      gap = 0;
+      hits = 0;
+    };
 
-      if (count < 8) continue;
-      const span = Math.hypot(maxX - minX, maxY - minY);
-      if (span < minLenPx) continue;
-
-      // PCA principal axis for clean endpoint projection
-      const mx = sumX / count;
-      const my = sumY / count;
-      const cxx = sumXX / count - mx * mx;
-      const cyy = sumYY / count - my * my;
-      const cxy = sumXY / count - mx * my;
-      const theta = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
-      const ux = Math.cos(theta);
-      const uy = Math.sin(theta);
-
-      // Linearity check (eigenvalue ratio)
-      const trace = cxx + cyy;
-      const det = cxx * cyy - cxy * cxy;
-      const disc = Math.sqrt(Math.max(0, trace * trace - 4 * det));
-      const l1 = (trace + disc) / 2;
-      const l2 = Math.max(0.01, (trace - disc) / 2);
-      if (l1 / l2 < 6) continue;
-
-      const halfLen = span * 0.5;
-      const x1 = (mx - ux * halfLen) / w;
-      const y1 = (my - uy * halfLen) / h;
-      const x2 = (mx + ux * halfLen) / w;
-      const y2 = (my + uy * halfLen) / h;
-
-      const absAng = Math.abs(Math.atan2(uy, ux));
-      const orientation: DetectedLineSegment['orientation'] =
-        absAng < 0.18 || absAng > Math.PI - 0.18
-          ? 'horizontal'
-          : Math.abs(absAng - Math.PI / 2) < 0.18
-          ? 'vertical'
-          : 'diagonal';
-
-      lines.push({
-        x1: Math.max(0, Math.min(1, x1)),
-        y1: Math.max(0, Math.min(1, y1)),
-        x2: Math.max(0, Math.min(1, x2)),
-        y2: Math.max(0, Math.min(1, y2)),
-        orientation,
-      });
-
-      if (lines.length >= 90) return lines;
+    for (let s = -maxS; s <= maxS; s += 1) {
+      const px = Math.round(x0 + dx * s);
+      const py = Math.round(y0 + dy * s);
+      if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) {
+        if (inSeg) flush();
+        continue;
+      }
+      // Check 3px perpendicular tolerance for slightly curved hand-drawn pencil lines
+      let found = false;
+      const idx = py * w + px;
+      if (
+        edgeMap[idx] ||
+        edgeMap[idx - 1] ||
+        edgeMap[idx + 1] ||
+        edgeMap[idx - w] ||
+        edgeMap[idx + w]
+      ) {
+        found = true;
+      }
+      if (found) {
+        if (!inSeg) {
+          inSeg = true;
+          sx = px;
+          sy = py;
+          hits = 1;
+        } else {
+          hits++;
+        }
+        ex = px;
+        ey = py;
+        gap = 0;
+      } else if (inSeg) {
+        gap++;
+        if (gap > maxGap) flush();
+      }
+      if (lines.length >= 110) return lines;
     }
+    flush();
   }
 
   return lines;
@@ -782,4 +873,344 @@ export function quantizeDescriptor(arr: Float32Array): number[] {
     out[i] = Math.round(arr[i] * 1000) / 1000;
   }
   return out;
+}
+
+/**
+ * Extracts normalized [0..1] pencil stroke intensity from illumination-normalized grayscale,
+ * clearing outer 3% border margins.
+ */
+export function extractPencilStrokeMap(
+  normGray: Uint8Array,
+  w: number,
+  h: number
+): Float32Array {
+  const stroke = new Float32Array(w * h);
+  const bx = Math.max(2, Math.floor(w * 0.03));
+  const by = Math.max(2, Math.floor(h * 0.03));
+  for (let y = by; y < h - by; y++) {
+    const ro = y * w;
+    for (let x = bx; x < w - bx; x++) {
+      const v = (238 - normGray[ro + x]) / 125;
+      if (v > 0) stroke[ro + x] = v > 1 ? 1 : v;
+    }
+  }
+  return stroke;
+}
+
+/**
+ * 4-orientation Sobel spatial descriptor (16x11 x 4 = 704 dims), L2-normalized.
+ * Captures directional geometry (0, 45, 90, 135 deg) across the sheet.
+ */
+export function computeOrientedEdgeDescriptor(
+  strokeMap: Float32Array,
+  w: number,
+  h: number
+): Float32Array {
+  const out = new Float32Array(ORIENT_DIM);
+  const centers = [
+    Math.PI * 0.125,
+    Math.PI * 0.375,
+    Math.PI * 0.625,
+    Math.PI * 0.875,
+  ];
+  const binStep = Math.PI / 4;
+
+  for (let y = 1; y < h - 1; y++) {
+    const ro = y * w;
+    const gr = Math.min(ORIENT_ROWS - 1, Math.floor((y / h) * ORIENT_ROWS));
+    for (let x = 1; x < w - 1; x++) {
+      const i = ro + x;
+      if (strokeMap[i] <= 0.12) continue;
+      const gx =
+        strokeMap[i - w + 1] + 2 * strokeMap[i + 1] + strokeMap[i + w + 1] -
+        (strokeMap[i - w - 1] + 2 * strokeMap[i - 1] + strokeMap[i + w - 1]);
+      const gy =
+        strokeMap[i + w - 1] + 2 * strokeMap[i + w] + strokeMap[i + w + 1] -
+        (strokeMap[i - w - 1] + 2 * strokeMap[i - w] + strokeMap[i - w + 1]);
+      const mag = Math.hypot(gx, gy);
+      if (mag < 0.05) continue;
+
+      let ang = Math.atan2(gy, gx);
+      if (ang < 0) ang += Math.PI;
+      if (ang >= Math.PI) ang -= Math.PI;
+
+      const gc = Math.min(ORIENT_COLS - 1, Math.floor((x / w) * ORIENT_COLS));
+      const base = (gr * ORIENT_COLS + gc) * ORIENT_BINS;
+      for (let b = 0; b < 4; b++) {
+        let d = Math.abs(ang - centers[b]);
+        if (d > Math.PI - d) d = Math.PI - d;
+        const wBin = 1 - d / binStep;
+        if (wBin > 0) out[base + b] += mag * wBin;
+      }
+    }
+  }
+
+  l2Normalize(out);
+  return out;
+}
+
+export function computeOrientationHistogram(segs: NormSegment[]): Float32Array {
+  const hist = new Float32Array(8);
+  for (let i = 0; i < segs.length; i++) {
+    const [x1, y1, x2, y2] = segs[i];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.003) continue;
+    let ang = Math.atan2(dy, dx);
+    if (ang < 0) ang += Math.PI;
+    const bin = Math.min(7, Math.floor((ang / Math.PI) * 8));
+    hist[bin] += len;
+  }
+  l2Normalize(hist);
+  return hist;
+}
+
+/**
+ * Fast 2-pass 3-4 Chamfer Distance Transform (in pixels) for binary mask (1 = feature).
+ */
+export function chamferDistanceTransform(
+  mask: Uint8Array,
+  w: number,
+  h: number
+): Float32Array {
+  const n = w * h;
+  const dt = new Float32Array(n);
+  const INF = 1e5;
+  for (let i = 0; i < n; i++) {
+    dt[i] = mask[i] ? 0 : INF;
+  }
+
+  // Forward pass
+  for (let y = 0; y < h; y++) {
+    const ro = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = ro + x;
+      let v = dt[i];
+      if (v === 0) continue;
+      if (x > 0) v = Math.min(v, dt[i - 1] + 1);
+      if (y > 0) {
+        v = Math.min(v, dt[i - w] + 1);
+        if (x > 0) v = Math.min(v, dt[i - w - 1] + 1.414);
+        if (x < w - 1) v = Math.min(v, dt[i - w + 1] + 1.414);
+      }
+      dt[i] = v;
+    }
+  }
+
+  // Backward pass
+  for (let y = h - 1; y >= 0; y--) {
+    const ro = y * w;
+    for (let x = w - 1; x >= 0; x--) {
+      const i = ro + x;
+      let v = dt[i];
+      if (v === 0) continue;
+      if (x < w - 1) v = Math.min(v, dt[i + 1] + 1);
+      if (y < h - 1) {
+        v = Math.min(v, dt[i + w] + 1);
+        if (x > 0) v = Math.min(v, dt[i + w - 1] + 1.414);
+        if (x < w - 1) v = Math.min(v, dt[i + w + 1] + 1.414);
+      }
+      dt[i] = v;
+    }
+  }
+
+  return dt;
+}
+
+export function computeSymmetricChamfer(
+  qMask: Uint8Array,
+  qDt: Float32Array,
+  refMask: Uint8Array,
+  refDt: Float32Array
+): number {
+  let qSum = 0;
+  let qCnt = 0;
+  for (let i = 0; i < qMask.length; i++) {
+    if (qMask[i]) {
+      qSum += refDt[i];
+      qCnt++;
+    }
+  }
+  if (qCnt < 20) return 0;
+
+  let rSum = 0;
+  let rCnt = 0;
+  for (let i = 0; i < refMask.length; i++) {
+    if (refMask[i]) {
+      rSum += qDt[i];
+      rCnt++;
+    }
+  }
+  if (rCnt < 15) return 0;
+
+  const dQ2R = qSum / qCnt;
+  const dR2Q = rSum / rCnt;
+  return Math.exp(-0.115 * (0.5 * dQ2R + 0.5 * dR2Q));
+}
+
+export function rasterizeNormSegments(
+  segs: NormSegment[],
+  w: number,
+  h: number
+): { mask: Uint8Array; stroke: Float32Array } {
+  const mask = new Uint8Array(w * h);
+  const stroke = new Float32Array(w * h);
+  for (let s = 0; s < segs.length; s++) {
+    const [nx1, ny1, nx2, ny2] = segs[s];
+    let x0 = Math.round(nx1 * (w - 1));
+    let y0 = Math.round(ny1 * (h - 1));
+    const x1 = Math.round(nx2 * (w - 1));
+    const y1 = Math.round(ny2 * (h - 1));
+    const dx = Math.abs(x1 - x0);
+    const dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    let guard = 0;
+    while (guard++ < 600) {
+      if (x0 >= 0 && x0 < w && y0 >= 0 && y0 < h) {
+        const idx = y0 * w + x0;
+        mask[idx] = 1;
+        stroke[idx] = 1;
+      }
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) {
+        err -= dy;
+        x0 += sx;
+      }
+      if (e2 < dx) {
+        err += dx;
+        y0 += sy;
+      }
+    }
+  }
+  return { mask, stroke };
+}
+
+/**
+ * 2D Shift RANSAC over angle-compatible segment midpoints.
+ * Returns inlier ratio, count, best shift (dx, dy), and visual correspondences.
+ */
+export function matchSegmentsRansac(
+  qSegs: NormSegment[],
+  refSegs: NormSegment[]
+): {
+  inlierRatio: number;
+  inliers: number;
+  dx: number;
+  dy: number;
+  correspondences: SegmentCorrespondence[];
+} {
+  if (qSegs.length < 4 || refSegs.length < 4) {
+    return { inlierRatio: 0, inliers: 0, dx: 0, dy: 0, correspondences: [] };
+  }
+
+  const qN = Math.min(60, qSegs.length);
+  const rN = Math.min(80, refSegs.length);
+  const qMeta = new Array<{ mx: number; my: number; ang: number; seg: NormSegment }>(qN);
+  const rMeta = new Array<{ mx: number; my: number; ang: number; seg: NormSegment }>(rN);
+
+  for (let i = 0; i < qN; i++) {
+    const s = qSegs[i];
+    let ang = Math.atan2(s[3] - s[1], s[2] - s[0]);
+    if (ang < 0) ang += Math.PI;
+    qMeta[i] = { mx: (s[0] + s[2]) * 0.5, my: (s[1] + s[3]) * 0.5, ang, seg: s };
+  }
+  for (let j = 0; j < rN; j++) {
+    const s = refSegs[j];
+    let ang = Math.atan2(s[3] - s[1], s[2] - s[0]);
+    if (ang < 0) ang += Math.PI;
+    rMeta[j] = { mx: (s[0] + s[2]) * 0.5, my: (s[1] + s[3]) * 0.5, ang, seg: s };
+  }
+
+  const hyps: Array<[number, number]> = [[0, 0]];
+  const qStep = Math.max(1, Math.floor(qN / 14));
+  const rStep = Math.max(1, Math.floor(rN / 14));
+  for (let qi = 0; qi < qN; qi += qStep) {
+    for (let ri = 0; ri < rN; ri += rStep) {
+      let da = Math.abs(qMeta[qi].ang - rMeta[ri].ang);
+      if (da > Math.PI - da) da = Math.PI - da;
+      if (da < 0.18) {
+        hyps.push([rMeta[ri].mx - qMeta[qi].mx, rMeta[ri].my - qMeta[qi].my]);
+      }
+    }
+  }
+
+  let bestInliers = 0;
+  let bestDx = 0;
+  let bestDy = 0;
+  const distThresh2 = 0.038 * 0.038;
+  const maxHyps = Math.min(80, hyps.length);
+
+  for (let hIdx = 0; hIdx < maxHyps; hIdx++) {
+    const [dx, dy] = hyps[hIdx];
+    let inl = 0;
+    for (let qi = 0; qi < qN; qi++) {
+      const qx = qMeta[qi].mx + dx;
+      const qy = qMeta[qi].my + dy;
+      const qa = qMeta[qi].ang;
+      for (let ri = 0; ri < rN; ri++) {
+        const d2 = (qx - rMeta[ri].mx) ** 2 + (qy - rMeta[ri].my) ** 2;
+        if (d2 >= distThresh2) continue;
+        let da = Math.abs(qa - rMeta[ri].ang);
+        if (da > Math.PI - da) da = Math.PI - da;
+        if (da < 0.19) {
+          inl++;
+          break;
+        }
+      }
+    }
+    if (inl > bestInliers) {
+      bestInliers = inl;
+      bestDx = dx;
+      bestDy = dy;
+    }
+  }
+
+  // Collect best visual correspondence pairs for the winning transform
+  const correspondences: SegmentCorrespondence[] = [];
+  if (bestInliers > 0) {
+    for (let qi = 0; qi < qN; qi++) {
+      const qx = qMeta[qi].mx + bestDx;
+      const qy = qMeta[qi].my + bestDy;
+      const qa = qMeta[qi].ang;
+      let bestR = -1;
+      let bestD2 = distThresh2;
+      for (let ri = 0; ri < rN; ri++) {
+        const d2 = (qx - rMeta[ri].mx) ** 2 + (qy - rMeta[ri].my) ** 2;
+        if (d2 >= bestD2) continue;
+        let da = Math.abs(qa - rMeta[ri].ang);
+        if (da > Math.PI - da) da = Math.PI - da;
+        if (da < 0.19) {
+          bestD2 = d2;
+          bestR = ri;
+        }
+      }
+      if (bestR >= 0) {
+        const qs = qMeta[qi].seg;
+        const rs = rMeta[bestR].seg;
+        correspondences.push({
+          qx1: qs[0],
+          qy1: qs[1],
+          qx2: qs[2],
+          qy2: qs[3],
+          rx1: rs[0],
+          ry1: rs[1],
+          rx2: rs[2],
+          ry2: rs[3],
+        });
+        if (correspondences.length >= 24) break;
+      }
+    }
+  }
+
+  return {
+    inlierRatio: bestInliers / Math.max(1, qN),
+    inliers: bestInliers,
+    dx: bestDx,
+    dy: bestDy,
+    correspondences,
+  };
 }

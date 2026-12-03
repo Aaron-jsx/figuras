@@ -2,10 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Dwg_File_Type, LibreDwg } from '@mlightcad/libredwg-web';
 import {
+  computeOrientedEdgeDescriptor,
+  extractPencilStrokeMap,
   extractRectifiedDescriptor,
   quantizeDescriptor,
   VISION_RECT_H,
   VISION_RECT_W,
+  type NormSegment,
 } from '../src/lesscad/visionFeatures';
 import type { WorldBox2D } from '../src/lesscad/types';
 
@@ -20,6 +23,8 @@ export interface VisionIndexEntry {
   edgeGrid: number[];
   densityGrid: number[];
   topology: number[];
+  orientGrid: number[];
+  segments: number[]; // flat [x1, y1, x2, y2, ...] quantized 0..255
   keywords: string[];
 }
 
@@ -274,6 +279,18 @@ async function main() {
     const innerMinY = frame.minY + bh * 0.08;
     const innerMaxY = frame.maxY - bh * 0.06;
     let geometryCount = 0;
+    const normSegs: NormSegment[] = [];
+    const pushSeg = (wx1: number, wy1: number, wx2: number, wy2: number) => {
+      const nx1 = Math.max(0, Math.min(1, toX(wx1) / VISION_RECT_W));
+      const ny1 = Math.max(0, Math.min(1, toY(wy1) / VISION_RECT_H));
+      const nx2 = Math.max(0, Math.min(1, toX(wx2) / VISION_RECT_W));
+      const ny2 = Math.max(0, Math.min(1, toY(wy2) / VISION_RECT_H));
+      const nearLR = (nx1 < 0.04 && nx2 < 0.04) || (nx1 > 0.96 && nx2 > 0.96);
+      const nearTB = (ny1 < 0.05 && ny2 < 0.05) || (ny1 > 0.95 && ny2 > 0.95);
+      if (nearLR || nearTB) return;
+      if (Math.hypot(nx2 - nx1, ny2 - ny1) < 0.025) return;
+      normSegs.push([nx1, ny1, nx2, ny2]);
+    };
 
     for (const e of ents) {
       if (e.type === 'LINE' && e.startPoint && e.endPoint) {
@@ -289,6 +306,7 @@ async function main() {
         if (span <= 115 && mx >= innerMinX && mx <= innerMaxX && my >= innerMinY && my <= innerMaxY) {
           geometryCount++;
         }
+        pushSeg(e.startPoint.x, e.startPoint.y, e.endPoint.x, e.endPoint.y);
         drawBresenham(
           gray,
           VISION_RECT_W,
@@ -305,6 +323,7 @@ async function main() {
         }
         geometryCount++;
         for (let i = 0; i < e.vertices.length - 1; i++) {
+          pushSeg(e.vertices[i].x, e.vertices[i].y, e.vertices[i + 1].x, e.vertices[i + 1].y);
           drawBresenham(
             gray,
             VISION_RECT_W,
@@ -358,6 +377,20 @@ async function main() {
 
     const allInnerText = insideTexts.map((t) => t.text).join(' ');
     const desc = extractRectifiedDescriptor(gray, VISION_RECT_W, VISION_RECT_H);
+    const sortedSegs = [...normSegs]
+      .sort((a, b) => Math.hypot(b[2] - b[0], b[3] - b[1]) - Math.hypot(a[2] - a[0], a[3] - a[1]))
+      .slice(0, 80);
+    const flatSegs: number[] = [];
+    for (const s of sortedSegs) {
+      flatSegs.push(
+        Math.round(s[0] * 255),
+        Math.round(s[1] * 255),
+        Math.round(s[2] * 255),
+        Math.round(s[3] * 255)
+      );
+    }
+    const strokeMap = extractPencilStrokeMap(gray, VISION_RECT_W, VISION_RECT_H);
+    const orientVec = computeOrientedEdgeDescriptor(strokeMap, VISION_RECT_W, VISION_RECT_H);
     entries.push({
       id: `sheet-${idx + 1}`,
       index: idx + 1,
@@ -369,12 +402,14 @@ async function main() {
       edgeGrid: quantizeDescriptor(desc.edgeGrid),
       densityGrid: quantizeDescriptor(desc.densityGrid),
       topology: quantizeDescriptor(desc.topology),
+      orientGrid: quantizeDescriptor(orientVec),
+      segments: flatSegs,
       keywords: extractKeywords(code, `${title} ${allInnerText}`).filter((k) => k.length >= 2),
     });
   }
 
   const indexData: VisionIndexFile = {
-    version: 1,
+    version: 2,
     dwgFileName: 'OPERATIVIDAD DE LA DESCRIPTIVA - copia.dwg',
     generatedAt: new Date().toISOString(),
     sheetCount: entries.length,

@@ -3,6 +3,8 @@ import {
   Bug,
   Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Crop,
   Eye,
   EyeOff,
@@ -27,6 +29,10 @@ import {
 } from 'lucide-react';
 import { extractCalcoScene, renderCalcoThumbnail } from '../../lesscad/calcoModel';
 import { lessCadEngine } from '../../lesscad/engine';
+import {
+  loadPdfDocumentFromFile,
+  renderPdfPageToImage,
+} from '../../lesscad/pdfPageLoader';
 import type { ExerciseSheet } from '../../lesscad/types';
 import {
   clearVisionCatalogMemory,
@@ -127,6 +133,11 @@ export function LessCadVisionModal({
   const trackerRef = useRef<VisionTemporalTracker>(new VisionTemporalTracker());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const loadedImageRef = useRef<HTMLImageElement | null>(null);
+  const pdfDocRef = useRef<Awaited<ReturnType<typeof loadPdfDocumentFromFile>> | null>(null);
+
+  const [pdfPage, setPdfPage] = useState(1);
+  const [pdfTotalPages, setPdfTotalPages] = useState(0);
+  const [pdfLoading, setPdfLoading] = useState(false);
 
   const [catalog, setCatalog] = useState<VisionCatalogEntry[] | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
@@ -219,6 +230,9 @@ export function LessCadVisionModal({
       setCameraError(null);
       setFrozenPhotoUrl(null);
       loadedImageRef.current = null;
+      pdfDocRef.current = null;
+      setPdfTotalPages(0);
+      setPdfPage(1);
       setPhotoRotation(0);
       setCropRectNorm(null);
       setCropMode(false);
@@ -456,6 +470,30 @@ export function LessCadVisionModal({
           ctx.moveTo(toX(l.x1), toY(l.y1));
           ctx.lineTo(toX(l.x2), toY(l.y2));
           ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 3b. Matched Geometric RANSAC Correspondences (Photo <-> CAD Candidate)
+      const topCorrs = res.candidates[0]?.correspondences;
+      if (topCorrs && topCorrs.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.95)';
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.95)';
+        ctx.lineWidth = 2.3;
+        for (const c of topCorrs) {
+          const x1 = toX(c.qx1);
+          const y1 = toY(c.qy1);
+          const x2 = toX(c.qx2);
+          const y2 = toY(c.qy2);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x1, y1, 2.2, 0, Math.PI * 2);
+          ctx.arc(x2, y2, 2.2, 0, Math.PI * 2);
+          ctx.fill();
         }
         ctx.restore();
       }
@@ -708,21 +746,121 @@ export function LessCadVisionModal({
     }
   }, [result, thumbs]);
 
-  const handlePhotoUpload = (file: File) => {
+  const analyzeRenderedImage = useCallback(
+    (img: HTMLImageElement, seedTokens?: string[]) => {
+      loadedImageRef.current = img;
+      setCropRectNorm(null);
+      setCropMode(false);
+      trackerRef.current.reset();
+      const baseTokens = seedTokens ?? [];
+      if (seedTokens && seedTokens.length > 0) {
+        setOcrTokens(seedTokens);
+      }
+
+      // If portrait photo (typical mobile shot of a landscape A4 sheet), test 270° & 90° landscape orientations
+      if (img.naturalHeight > img.naturalWidth && catalog) {
+        let bestRot: 0 | 90 | 180 | 270 = 270;
+        let bestScore = -1;
+        for (const candRot of [270, 90, 0] as const) {
+          const wc = buildEditedPhotoCanvas(img, candRot);
+          const pCanvas = procCanvasRef.current ?? document.createElement('canvas');
+          pCanvas.width = PROC_W;
+          pCanvas.height = PROC_H;
+          procCanvasRef.current = pCanvas;
+          const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
+          if (pCtx) {
+            pCtx.drawImage(wc, 0, 0, PROC_W, PROC_H);
+            const rgba = pCtx.getImageData(0, 0, PROC_W, PROC_H).data;
+            const g = grayBufRef.current;
+            for (let i = 0, j = 0; i < g.length; i++, j += 4) {
+              g[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+            }
+            trackerRef.current.reset();
+            const probe = trackerRef.current.evaluate(g, PROC_W, PROC_H, catalog, baseTokens, mode, {
+              enhancePencil,
+              contrastBoost,
+            });
+            const s = probe.candidates[0]?.score ?? 0;
+            if (s > bestScore) {
+              bestScore = s;
+              bestRot = candRot;
+            }
+          }
+        }
+        const bestCanvas = buildEditedPhotoCanvas(img, bestRot);
+        setPhotoRotation(bestRot);
+        setFrozenPhotoUrl(bestCanvas.toDataURL('image/jpeg', 0.92));
+        setMediaSize({ w: bestCanvas.width, h: bestCanvas.height });
+        trackerRef.current.reset();
+        processSource(bestCanvas, bestCanvas.width, bestCanvas.height, 'contain', baseTokens);
+        processSource(bestCanvas, bestCanvas.width, bestCanvas.height, 'contain', baseTokens);
+        processSource(bestCanvas, bestCanvas.width, bestCanvas.height, 'contain', baseTokens);
+        if (baseTokens.length < 3) {
+          runOcrOnSource(bestCanvas, bestCanvas.width, bestCanvas.height, 'contain');
+        }
+        return;
+      }
+
+      setPhotoRotation(0);
+      setFrozenPhotoUrl(img.src);
+      setMediaSize({ w: img.naturalWidth, h: img.naturalHeight });
+      processSource(img, img.naturalWidth, img.naturalHeight, 'contain', baseTokens);
+      processSource(img, img.naturalWidth, img.naturalHeight, 'contain', baseTokens);
+      processSource(img, img.naturalWidth, img.naturalHeight, 'contain', baseTokens);
+      if (baseTokens.length < 3) {
+        runOcrOnSource(img, img.naturalWidth, img.naturalHeight, 'contain');
+      }
+    },
+    [buildEditedPhotoCanvas, catalog, contrastBoost, enhancePencil, mode, processSource, runOcrOnSource]
+  );
+
+  const loadPdfPageNumber = useCallback(
+    async (pageNum: number) => {
+      const pdfDoc = pdfDocRef.current;
+      if (!pdfDoc) return;
+      setPdfLoading(true);
+      try {
+        const rendered = await renderPdfPageToImage(pdfDoc, pageNum);
+        setPdfPage(rendered.pageNumber);
+        setPdfTotalPages(rendered.numPages);
+        const img = new Image();
+        img.onload = () => {
+          analyzeRenderedImage(img, rendered.embeddedTokens);
+          setPdfLoading(false);
+        };
+        img.onerror = () => setPdfLoading(false);
+        img.src = rendered.dataUrl;
+      } catch {
+        setPdfLoading(false);
+      }
+    },
+    [analyzeRenderedImage]
+  );
+
+  const handlePhotoUpload = async (file: File) => {
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+      setPdfLoading(true);
+      try {
+        const pdfDoc = await loadPdfDocumentFromFile(file);
+        pdfDocRef.current = pdfDoc;
+        setPdfTotalPages(pdfDoc.numPages);
+        setPdfPage(1);
+        await loadPdfPageNumber(1);
+      } catch {
+        setPdfLoading(false);
+      }
+      return;
+    }
+
+    pdfDocRef.current = null;
+    setPdfTotalPages(0);
+    setPdfPage(1);
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      loadedImageRef.current = img;
-      setPhotoRotation(0);
-      setCropRectNorm(null);
-      setCropMode(false);
-      setFrozenPhotoUrl(url);
-      setMediaSize({ w: img.naturalWidth, h: img.naturalHeight });
-      trackerRef.current.reset();
-      processSource(img, img.naturalWidth, img.naturalHeight, 'contain');
-      processSource(img, img.naturalWidth, img.naturalHeight, 'contain');
-      processSource(img, img.naturalWidth, img.naturalHeight, 'contain');
-      runOcrOnSource(img, img.naturalWidth, img.naturalHeight, 'contain');
+      analyzeRenderedImage(img);
     };
     img.src = url;
   };
@@ -741,7 +879,7 @@ export function LessCadVisionModal({
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,application/pdf,.pdf"
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -904,9 +1042,34 @@ export function LessCadVisionModal({
             </div>
           )}
 
-          {/* Photo-Specific Preprocessing Toolbar when a photo is loaded */}
+          {/* Photo-Specific Preprocessing Toolbar when a photo or PDF is loaded */}
           {frozenPhotoUrl && (
             <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-1 rounded-2xl border border-white/15 bg-black/80 p-1 backdrop-blur-md">
+              {pdfTotalPages > 1 && (
+                <div className="flex items-center gap-0.5 rounded-xl bg-white/10 px-1">
+                  <button
+                    type="button"
+                    disabled={pdfLoading || pdfPage <= 1}
+                    onClick={() => void loadPdfPageNumber(pdfPage - 1)}
+                    title="Página anterior del PDF"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-white/15 disabled:opacity-35"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="px-1 font-mono text-[10px] font-bold text-amber-300">
+                    {pdfLoading ? '…' : `${pdfPage}/${pdfTotalPages}`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={pdfLoading || pdfPage >= pdfTotalPages}
+                    onClick={() => void loadPdfPageNumber(pdfPage + 1)}
+                    title="Página siguiente del PDF"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-white/15 disabled:opacity-35"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1309,6 +1472,11 @@ export function LessCadVisionModal({
                       </span>
                       <span className="line-clamp-1 text-[10px] text-white/75">
                         {c.entry.title}
+                      </span>
+                      <span className="mt-0.5 truncate font-mono text-[9px] text-emerald-300/80">
+                        {Math.round(c.score * 100)}%
+                        {c.chamferScore !== undefined ? ` · Ch ${Math.round(c.chamferScore * 100)}%` : ''}
+                        {c.inliers ? ` · ${c.inliers} inl` : ''}
                       </span>
                     </button>
                   );

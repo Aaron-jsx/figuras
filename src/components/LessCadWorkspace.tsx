@@ -81,7 +81,7 @@ import {
 import { MeasurementsSheet } from './lesscad/MeasurementsSheet';
 import { PdfExportModal } from './lesscad/PdfExportModal';
 import { PdfProjectViewer } from './lesscad/PdfProjectViewer';
-import { ProjectSheet } from './lesscad/ProjectSheet';
+import { ProjectSheet, type WorkspaceProjectItem } from './lesscad/ProjectSheet';
 import { SheetContextMenu } from './lesscad/SheetContextMenu';
 
 const LessCadVisionModal = lazy(() =>
@@ -175,7 +175,8 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
   // Modo Calco (Digital Light Table) & Interactive Sheet Selection
   const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
-  const [activePdfFile, setActivePdfFile] = useState<File | null>(null);
+  const [pdfProjects, setPdfProjects] = useState<WorkspaceProjectItem[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>('dwg-main');
   const savedReturnViewRef = useRef<WorldBox2D | null>(null);
   const [hoveredSheet, setHoveredSheet] = useState<ExerciseSheet | null>(null);
   const [hoveredRect, setHoveredRect] = useState<{
@@ -526,10 +527,22 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (isPdf) {
       setErrorMsg(null);
-      setActivePdfFile(file);
+      const existing = pdfProjects.find(
+        (p) => p.name === file.name && p.file?.size === file.size
+      );
+      if (existing) {
+        setActiveProjectId(existing.id);
+      } else {
+        const newId = `pdf-${Date.now()}`;
+        setPdfProjects((prev) => [
+          ...prev,
+          { id: newId, name: file.name, kind: 'pdf', file },
+        ]);
+        setActiveProjectId(newId);
+      }
       return;
     }
-    setActivePdfFile(null);
+    setActiveProjectId('dwg-main');
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -842,7 +855,25 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
   const unitMeta = getUnitMeta(insunits);
 
-  const displayTitle = (stats?.fileName ?? DEFAULT_DWG_FILENAME).replace(/\.(dwg|dxf)$/i, '');
+  const projects: WorkspaceProjectItem[] = useMemo(
+    () => [
+      {
+        id: 'dwg-main',
+        name: stats?.fileName ?? DEFAULT_DWG_FILENAME,
+        kind: 'dwg',
+      },
+      ...pdfProjects,
+    ],
+    [pdfProjects, stats?.fileName]
+  );
+
+  const activeProject =
+    projects.find((p) => p.id === activeProjectId) ?? projects[0];
+  const activePdfFile = activeProject?.kind === 'pdf' ? activeProject.file ?? null : null;
+
+  const displayTitle = (
+    activeProject?.name ?? stats?.fileName ?? DEFAULT_DWG_FILENAME
+  ).replace(/\.(dwg|dxf|pdf)$/i, '');
 
   return (
     <div
@@ -1924,6 +1955,13 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         open={projectSheetOpen}
         theme={theme}
         stats={stats}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        onSelectProject={(id) => {
+          setActiveProjectId(id);
+          const chosen = projects.find((p) => p.id === id);
+          if (chosen) notifyStatus(`Proyecto activo: ${chosen.name}`);
+        }}
         onClose={() => setProjectSheetOpen(false)}
         onImportNewFile={() => fileInputRef.current?.click()}
       />
@@ -2080,23 +2118,23 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         </Suspense>
       )}
 
-      {/* PDF Project Viewer (Fullscreen Overlay) */}
+      {/* PDF Project Viewer (Embedded directly in LessCAD Workspace) */}
       {activePdfFile && (
         <PdfProjectViewer
           file={activePdfFile}
           theme={theme}
-          onClose={() => setActivePdfFile(null)}
           onStatus={notifyStatus}
           onSearchInDwg={(page) => {
             const joined = page.embeddedTokens.join(' ');
             const laminaMatch = joined.match(/LAMINA\s+(\d+)/i);
             const target = laminaMatch
-              ? exercises.find((e) =>
-                  e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LAMINA ${laminaMatch[1]}`) ||
-                  e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LÁMINA ${laminaMatch[1]}`)
+              ? exercises.find(
+                  (e) =>
+                    e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LAMINA ${laminaMatch[1]}`) ||
+                    e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LÁMINA ${laminaMatch[1]}`)
                 )
               : undefined;
-            setActivePdfFile(null);
+            setActiveProjectId('dwg-main');
             if (target) {
               setActiveExerciseId(target.id);
               lessCadEngine.zoomToBox(target.bounds, 0.14);

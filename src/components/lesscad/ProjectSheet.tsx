@@ -53,7 +53,7 @@ export function ProjectSheet({
                   Proyecto activo
                 </h2>
                 <p className={`text-[11px] ${muted}`}>
-                  Cambia o importa un plano DWG / DXF
+                  Cambia o importa un plano DWG / DXF / PDF
                 </p>
               </div>
               <button
@@ -120,7 +120,7 @@ export function ProjectSheet({
                 className="tactile-btn flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
               >
                 <FolderOpen className="h-4 w-4" />
-                <span>Abrir otro archivo DWG o DXF</span>
+                <span>Abrir otro archivo DWG, DXF o PDF</span>
               </button>
             </div>
           </motion.aside>

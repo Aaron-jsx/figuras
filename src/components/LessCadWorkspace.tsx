@@ -80,6 +80,7 @@ import {
 } from './lesscad/MeasurementOverlay';
 import { MeasurementsSheet } from './lesscad/MeasurementsSheet';
 import { PdfExportModal } from './lesscad/PdfExportModal';
+import { PdfProjectViewer } from './lesscad/PdfProjectViewer';
 import { ProjectSheet } from './lesscad/ProjectSheet';
 import { SheetContextMenu } from './lesscad/SheetContextMenu';
 
@@ -174,6 +175,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
   // Modo Calco (Digital Light Table) & Interactive Sheet Selection
   const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
+  const [activePdfFile, setActivePdfFile] = useState<File | null>(null);
   const savedReturnViewRef = useRef<WorldBox2D | null>(null);
   const [hoveredSheet, setHoveredSheet] = useState<ExerciseSheet | null>(null);
   const [hoveredRect, setHoveredRect] = useState<{
@@ -519,9 +521,17 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   };
 
   const handleOpenLocalFile = async (file: File) => {
+    setMoreMenuOpen(false);
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+      setErrorMsg(null);
+      setActivePdfFile(file);
+      return;
+    }
+    setActivePdfFile(null);
     setLoading(true);
     setErrorMsg(null);
-    setMoreMenuOpen(false);
     try {
       const result = await lessCadEngine.openLocalFile(file, (pct, stage) => {
         setLoadProgress({ pct, stage });
@@ -841,11 +851,11 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         isDark ? 'bg-[#0E1116] text-slate-100' : 'bg-[#FAF9F6] text-[#0B0F19]'
       }`}
     >
-      {/* Hidden File Input for importing future DWG/DXF */}
+      {/* Hidden File Input for importing DWG / DXF / PDF */}
       <input
         ref={fileInputRef}
         type="file"
-        accept=".dwg,.dxf"
+        accept=".dwg,.dxf,.pdf,application/pdf"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -1530,7 +1540,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                   className="tactile-btn flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold hover:bg-current/8"
                 >
                   <FolderOpen className="h-4 w-4" />
-                  <span>Importar DWG / DXF…</span>
+                  <span>Importar DWG / DXF / PDF…</span>
                 </button>
                 <button
                   type="button"
@@ -1816,7 +1826,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 onClick={() => fileInputRef.current?.click()}
                 className="tactile-btn min-h-[42px] rounded-xl border border-current/15 px-4 text-xs font-semibold"
               >
-                Abrir otro DWG/DXF
+                Abrir otro DWG/DXF/PDF
               </button>
             </div>
           </div>
@@ -2068,6 +2078,34 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             }}
           />
         </Suspense>
+      )}
+
+      {/* PDF Project Viewer (Fullscreen Overlay) */}
+      {activePdfFile && (
+        <PdfProjectViewer
+          file={activePdfFile}
+          theme={theme}
+          onClose={() => setActivePdfFile(null)}
+          onStatus={notifyStatus}
+          onSearchInDwg={(page) => {
+            const joined = page.embeddedTokens.join(' ');
+            const laminaMatch = joined.match(/LAMINA\s+(\d+)/i);
+            const target = laminaMatch
+              ? exercises.find((e) =>
+                  e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LAMINA ${laminaMatch[1]}`) ||
+                  e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LÁMINA ${laminaMatch[1]}`)
+                )
+              : undefined;
+            setActivePdfFile(null);
+            if (target) {
+              setActiveExerciseId(target.id);
+              lessCadEngine.zoomToBox(target.bounds, 0.14);
+              notifyStatus(`Saltaste a ${target.code} en el DWG`);
+            } else {
+              setExercisesOpen(true);
+            }
+          }}
+        />
       )}
 
       {/* Modo Calco (Digital Light Table Fullscreen Overlay) */}

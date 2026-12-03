@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lesscad-shell-v2';
+const CACHE_NAME = 'lesscad-shell-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -30,6 +30,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/workers/') ||
     url.pathname.startsWith('/wasm/') ||
     url.pathname.startsWith('/dwg/') ||
+    url.pathname.startsWith('/pdf/') ||
+    url.pathname.startsWith('/sheets/') ||
     url.pathname.endsWith('.wasm')
   ) {
     return;

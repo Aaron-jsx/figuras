@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LessCAD · Modo Recuperación y Diagnóstico</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+        background: #f1f4f8;
+        color: #0b0f19;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 14px;
+        background: #ffffff;
+        border-bottom: 1px solid #d8dee9;
+      }
+      .brand { font-weight: 800; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+      .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-weight: 700; }
+      .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+      button, select, input {
+        font-family: inherit;
+        font-size: 12px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        padding: 6px 10px;
+        background: #ffffff;
+        color: #0b0f19;
+      }
+      button { cursor: pointer; font-weight: 600; }
+      button.primary { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }
+      button.warn { background: #d97706; color: #ffffff; border-color: #d97706; }
+      main { flex: 1; display: flex; min-height: 0; }
+      aside {
+        width: 300px;
+        max-width: 42vw;
+        background: #ffffff;
+        border-right: 1px solid #d8dee9;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .search-box { padding: 10px; border-bottom: 1px solid #e2e8f0; display: flex; flex-direction: column; gap: 6px; }
+      #sheetList { flex: 1; overflow-y: auto; padding: 6px; }
+      .sheet-item {
+        display: block;
+        width: 100%;
+        text-align: left;
+        padding: 8px 10px;
+        margin-bottom: 4px;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        background: #f8fafc;
+      }
+      .sheet-item.active { border-color: #2563eb; background: #eff6ff; }
+      .sheet-code { font-family: monospace; font-weight: 700; font-size: 11px; color: #1d4ed8; }
+      .sheet-title { font-size: 11px; color: #334155; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .viewer { flex: 1; position: relative; background: #e2e8f0; display: flex; flex-direction: column; min-width: 0; }
+      .viewer.calco { background: #ffffff; }
+      canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+      .toolbar {
+        position: absolute;
+        bottom: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(255,255,255,0.96);
+        border: 1px solid #cbd5e1;
+        border-radius: 12px;
+        padding: 6px 8px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        box-shadow: 0 8px 24px rgba(15,23,42,0.14);
+      }
+      .diag-modal {
+        position: fixed;
+        inset: 0;
+        background: rgba(15,23,42,0.55);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        z-index: 50;
+      }
+      .diag-card {
+        background: #ffffff;
+        border-radius: 14px;
+        max-width: 580px;
+        width: 100%;
+        padding: 16px;
+        box-shadow: 0 20px 40px rgba(0,0,0,0.25);
+      }
+      pre {
+        background: #0f172a;
+        color: #e2e8f0;
+        padding: 10px;
+        border-radius: 8px;
+        font-size: 11px;
+        overflow-x: auto;
+        max-height: 280px;
+        white-space: pre-wrap;
+      }
+      @media (max-width: 720px) {
+        main { flex-direction: column; }
+        aside { width: 100%; max-width: none; height: 34vh; border-right: 0; border-bottom: 1px solid #d8dee9; }
+      }
+      @media print {
+        header, aside, .toolbar, .diag-modal { display: none !important; }
+        body, .viewer { background: #ffffff !important; height: auto !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span>LessCAD</span>
+        <span class="badge">Modo Recuperación (Canvas 2D)</span>
+      </div>
+      <div class="actions">
+        <button type="button" id="btnDiag">Diagnóstico</button>
+        <button type="button" id="btnNormal" class="primary">Ir a LessCAD completo</button>
+      </div>
+    </header>
+    <main>
+      <aside id="sidebar">
+        <div class="search-box">
+          <input type="text" id="searchInput" placeholder="Buscar lámina o tema (ej. 32, cubierta)…" />
+          <label style="font-size:11px;display:flex;align-items:center;gap:6px;">
+            <input type="checkbox" id="hideEmpty" checked /> Ocultar plantillas vacías
+          </label>
+        </div>
+        <div id="sheetList"><div style="padding:12px;font-size:12px;color:#64748b;">Cargando láminas…</div></div>
+      </aside>
+      <section class="viewer" id="viewer">
+        <canvas id="cadCanvas"></canvas>
+        <div class="toolbar">
+          <button type="button" id="btnZoomIn">+</button>
+          <button type="button" id="btnZoomOut">-</button>
+          <button type="button" id="btnFit">Ajustar</button>
+          <button type="button" id="btnRotate">Rotar 90°</button>
+          <button type="button" id="btnCalco" class="warn">Modo Calco</button>
+          <button type="button" id="btnLock">Bloquear</button>
+          <button type="button" id="btnPrint">Imprimir / PDF</button>
+        </div>
+      </section>
+    </main>
+
+    <div class="diag-modal" id="diagModal">
+      <div class="diag-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong style="font-size:14px;">Diagnóstico Técnico (Sin React)</strong>
+          <button type="button" id="btnCloseDiag">Cerrar</button>
+        </div>
+        <pre id="diagText"></pre>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+          <button type="button" id="btnCopyDiag" class="primary">Copiar informe</button>
+          <button type="button" id="btnResetCache">Limpiar caché</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var sheets = [];
+        var activeScene = null;
+        var activeId = null;
+        var calcoMode = false;
+        var locked = false;
+        var rotDeg = 0;
+        var cam = { cx: 0, cy: 0, scale: 1 };
+        var canvas = document.getElementById('cadCanvas');
+        var ctx = canvas.getContext('2d');
+        var listEl = document.getElementById('sheetList');
+        var searchEl = document.getElementById('searchInput');
+        var hideEmptyEl = document.getElementById('hideEmpty');
+        var viewerEl = document.getElementById('viewer');
+
+        function fitScene() {
+          if (!activeScene) return;
+          var w = canvas.clientWidth || window.innerWidth;
+          var h = canvas.clientHeight || window.innerHeight;
+          var b = activeScene.bounds;
+          var bw = Math.max(1, b.maxX - b.minX);
+          var bh = Math.max(1, b.maxY - b.minY);
+          var swap = rotDeg === 90 || rotDeg === 270;
+          var rw = swap ? bh : bw;
+          var rh = swap ? bw : bh;
+          cam.scale = Math.min((w - 32) / rw, (h - 72) / rh);
+          cam.cx = (b.minX + b.maxX) / 2;
+          cam.cy = (b.minY + b.maxY) / 2;
+          render();
+        }
+
+        function render() {
+          var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          var w = canvas.clientWidth || window.innerWidth;
+          var h = canvas.clientHeight || window.innerHeight;
+          if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+            canvas.width = Math.floor(w * dpr);
+            canvas.height = Math.floor(h * dpr);
+          }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = calcoMode ? '#ffffff' : '#e2e8f0';
+          ctx.fillRect(0, 0, w, h);
+          if (!activeScene) return;
+
+          ctx.save();
+          ctx.translate(w / 2, h / 2);
+          if (rotDeg) ctx.rotate((rotDeg * Math.PI) / 180);
+          ctx.scale(cam.scale, -cam.scale);
+          ctx.translate(-cam.cx, -cam.cy);
+
+          var b = activeScene.bounds;
+          if (!calcoMode) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+          }
+
+          var lw = (calcoMode ? 1.5 : 1.1) / Math.max(0.1, cam.scale);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          var list = activeScene.drawables || [];
+          for (var i = 0; i < list.length; i++) {
+            var d = list[i];
+            if (calcoMode && d.category === 'marco') continue;
+            ctx.strokeStyle = calcoMode ? '#000000' : (d.color || '#111827');
+            ctx.lineWidth = lw;
+            if (d.kind === 'line') {
+              ctx.beginPath();
+              ctx.moveTo(d.x1, d.y1);
+              ctx.lineTo(d.x2, d.y2);
+              ctx.stroke();
+            } else if (d.kind === 'polyline' && d.points && d.points.length > 1) {
+              ctx.beginPath();
+              ctx.moveTo(d.points[0].x, d.points[0].y);
+              for (var j = 1; j < d.points.length; j++) ctx.lineTo(d.points[j].x, d.points[j].y);
+              if (d.closed) ctx.closePath();
+              ctx.stroke();
+            } else if (d.kind === 'circle') {
+              ctx.beginPath();
+              ctx.arc(d.cx, d.cy, d.r, 0, Math.PI * 2);
+              ctx.stroke();
+            } else if (d.kind === 'arc') {
+              ctx.beginPath();
+              ctx.arc(d.cx, d.cy, d.r, d.startAngle, d.endAngle);
+              ctx.stroke();
+            } else if (d.kind === 'text' && !calcoMode) {
+              ctx.save();
+              ctx.translate(d.x, d.y);
+              ctx.scale(1, -1);
+              ctx.fillStyle = d.color || '#111827';
+              ctx.font = Math.max(2, d.height || 3) + 'px sans-serif';
+              ctx.fillText(d.text, 0, 0);
+              ctx.restore();
+            }
+          }
+          ctx.restore();
+        }
+
+        function loadSheet(id) {
+          activeId = id;
+          renderList();
+          fetch('/sheets/data/' + encodeURIComponent(id) + '.json')
+            .then(function (r) { return r.json(); })
+            .then(function (scene) {
+              activeScene = scene;
+              fitScene();
+            })
+            .catch(function (err) {
+              alert('No se pudo cargar la lámina: ' + err);
+            });
+        }
+
+        function renderList() {
+          var q = (searchEl.value || '').toLowerCase();
+          var hide = hideEmptyEl.checked;
+          var html = '';
+          var shown = 0;
+          for (var i = 0; i < sheets.length; i++) {
+            var s = sheets[i];
+            if (hide && s.isEmptyTemplate) continue;
+            if (q && s.code.toLowerCase().indexOf(q) === -1 && s.title.toLowerCase().indexOf(q) === -1) continue;
+            shown++;
+            html += '<button type="button" class="sheet-item' + (s.id === activeId ? ' active' : '') + '" data-id="' + s.id + '">' +
+              '<div class="sheet-code">' + s.code + '</div>' +
+              '<div class="sheet-title">' + s.title + '</div>' +
+              '</button>';
+          }
+          if (!shown) html = '<div style="padding:12px;font-size:12px;color:#64748b;">Sin coincidencias.</div>';
+          listEl.innerHTML = html;
+        }
+
+        listEl.addEventListener('click', function (e) {
+          var btn = e.target.closest ? e.target.closest('.sheet-item') : null;
+          if (btn && btn.getAttribute('data-id')) loadSheet(btn.getAttribute('data-id'));
+        });
+        searchEl.addEventListener('input', renderList);
+        hideEmptyEl.addEventListener('change', renderList);
+
+        var drag = { on: false, sx: 0, sy: 0, cx: 0, cy: 0 };
+        canvas.addEventListener('pointerdown', function (e) {
+          if (locked) return;
+          drag = { on: true, sx: e.clientX, sy: e.clientY, cx: cam.cx, cy: cam.cy };
+        });
+        window.addEventListener('pointermove', function (e) {
+          if (!drag.on || locked) return;
+          cam.cx = drag.cx - (e.clientX - drag.sx) / cam.scale;
+          cam.cy = drag.cy + (e.clientY - drag.sy) / cam.scale;
+          render();
+        });
+        window.addEventListener('pointerup', function () { drag.on = false; });
+        canvas.addEventListener('wheel', function (e) {
+          if (locked) return;
+          e.preventDefault();
+          cam.scale *= e.deltaY < 0 ? 1.12 : 0.89;
+          render();
+        }, { passive: false });
+
+        document.getElementById('btnZoomIn').onclick = function () { cam.scale *= 1.25; render(); };
+        document.getElementById('btnZoomOut').onclick = function () { cam.scale *= 0.8; render(); };
+        document.getElementById('btnFit').onclick = fitScene;
+        document.getElementById('btnRotate').onclick = function () { rotDeg = (rotDeg + 90) % 360; fitScene(); };
+        document.getElementById('btnCalco').onclick = function () {
+          calcoMode = !calcoMode;
+          viewerEl.className = calcoMode ? 'viewer calco' : 'viewer';
+          document.getElementById('sidebar').style.display = calcoMode ? 'none' : '';
+          fitScene();
+        };
+        document.getElementById('btnLock').onclick = function () {
+          locked = !locked;
+          this.textContent = locked ? 'Desbloquear' : 'Bloquear';
+        };
+        document.getElementById('btnPrint').onclick = function () { window.print(); };
+        document.getElementById('btnNormal').onclick = function () {
+          try { localStorage.removeItem('lesscad:boot-failures'); } catch (e) {}
+          window.location.href = '/';
+        };
+
+        function buildReport() {
+          var c = document.createElement('canvas');
+          var c2 = document.createElement('canvas');
+          var gl1 = !!(c.getContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+          var gl2 = !!(c.getContext && c.getContext('webgl2'));
+          var has2d = !!(c2.getContext && c2.getContext('2d'));
+          var gpu = 'N/D';
+          try {
+            var ctxGl = c.getContext('webgl') || c.getContext('experimental-webgl');
+            if (ctxGl) {
+              var dbg = ctxGl.getExtension('WEBGL_debug_renderer_info');
+              gpu = dbg ? ctxGl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : ctxGl.getParameter(ctxGl.RENDERER);
+            }
+          } catch (e) {}
+          var storedErrs = '';
+          try { storedErrs = localStorage.getItem('lesscad:boot-failures') || 'Ninguno'; } catch (e) {}
+          return [
+            'LessCAD Informe de Diagnóstico',
+            'Navegador: ' + navigator.userAgent,
+            'Plataforma: ' + (navigator.platform || 'N/D'),
+            'Resolución: ' + window.screen.width + 'x' + window.screen.height + ' (DPR ' + (window.devicePixelRatio || 1) + ')',
+            'Canvas 2D: ' + has2d,
+            'WebGL 1: ' + gl1,
+            'WebGL 2: ' + gl2,
+            'GPU: ' + gpu,
+            'WebAssembly: ' + (typeof WebAssembly === 'object'),
+            'RAM reportada (GB): ' + (navigator.deviceMemory || 'N/D'),
+            'Núcleos CPU: ' + (navigator.hardwareConcurrency || 'N/D'),
+            'Fallos previos: ' + storedErrs
+          ].join('\n');
+        }
+
+        document.getElementById('btnDiag').onclick = function () {
+          document.getElementById('diagText').textContent = buildReport();
+          document.getElementById('diagModal').style.display = 'flex';
+        };
+        document.getElementById('btnCloseDiag').onclick = function () {
+          document.getElementById('diagModal').style.display = 'none';
+        };
+        document.getElementById('btnCopyDiag').onclick = function () {
+          var txt = document.getElementById('diagText').textContent;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).then(function () { alert('Informe copiado.'); });
+          } else {
+            prompt('Copia este informe:', txt);
+          }
+        };
+        document.getElementById('btnResetCache').onclick = function () {
+          try {
+            localStorage.clear();
+            if ('caches' in window) caches.keys().then(function (ks) { ks.forEach(function (k) { caches.delete(k); }); });
+          } catch (e) {}
+          alert('Caché limpiado. Recargando…');
+          window.location.reload();
+        };
+
+        fetch('/sheets/manifest.json')
+          .then(function (r) { return r.json(); })
+          .then(function (m) {
+            sheets = m.sheets || [];
+            renderList();
+            var first = sheets.find ? sheets.find(function (s) { return !s.isEmptyTemplate; }) : sheets[0];
+            if (first) loadSheet(first.id);
+          })
+          .catch(function (err) {
+            listEl.innerHTML = '<div style="padding:12px;color:#dc2626;font-size:12px;">Error cargando catálogo: ' + err + '</div>';
+          });
+
+        window.addEventListener('resize', render);
+      })();
+    </script>
+  </body>
+</html>

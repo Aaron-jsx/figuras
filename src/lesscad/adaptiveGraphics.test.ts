@@ -59,6 +59,29 @@ describe('adaptiveGraphics', () => {
     assert.equal(resolveEffectiveProfile('auto', fallbackReport), 'compatibility');
   });
 
+  it('probeDeviceGraphics selects compatibility (Lite) for Win7 Chrome 109 / Intel HD 3000', () => {
+    const origNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        userAgent:
+          'Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36',
+        platform: 'Win32',
+        hardwareConcurrency: 4,
+        deviceMemory: 4,
+      },
+    });
+    try {
+      const report = probeDeviceGraphics();
+      assert.equal(report.recommendedProfile, 'compatibility');
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: origNav,
+      });
+    }
+  });
+
   it('resolveEffectiveProfile respects explicit user override', () => {
     const mobileReport = makeReport({
       isAndroid: true,

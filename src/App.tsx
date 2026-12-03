@@ -1,9 +1,28 @@
-import { useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { Box, Check, Compass, Layers, Menu, X } from 'lucide-react';
-import { LessCadWorkspace } from './components/LessCadWorkspace';
-import { MaquetasWorkspace } from './components/MaquetasWorkspace';
-import { PlatonicWorkspace } from './components/PlatonicWorkspace';
+import {
+  applyPerfProfileAttribute,
+  getSavedRenderProfile,
+  installGlobalErrorCapture,
+  probeDeviceGraphics,
+  resolveEffectiveProfile,
+} from './lesscad/adaptiveGraphics';
+
+const LessCadWorkspace = lazy(() =>
+  import('./components/LessCadWorkspace').then((m) => ({ default: m.LessCadWorkspace }))
+);
+const LessCadLiteWorkspace = lazy(() =>
+  import('./components/lesscad/LessCadLiteWorkspace').then((m) => ({
+    default: m.LessCadLiteWorkspace,
+  }))
+);
+const MaquetasWorkspace = lazy(() =>
+  import('./components/MaquetasWorkspace').then((m) => ({ default: m.MaquetasWorkspace }))
+);
+const PlatonicWorkspace = lazy(() =>
+  import('./components/PlatonicWorkspace').then((m) => ({ default: m.PlatonicWorkspace }))
+);
 
 type WorkspaceSection = 'platonic' | 'maquetas' | 'cad';
 
@@ -69,6 +88,19 @@ export default function App() {
   const [section, setSection] = useState<WorkspaceSection>('cad');
   const [chromeHidden, setChromeHidden] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [forceFullMode, setForceFullMode] = useState<boolean>(false);
+
+  const effectiveProfile = useMemo(() => {
+    installGlobalErrorCapture();
+    const report = probeDeviceGraphics();
+    return resolveEffectiveProfile(getSavedRenderProfile(), report);
+  }, []);
+
+  useEffect(() => {
+    applyPerfProfileAttribute(forceFullMode ? 'optimized' : effectiveProfile);
+  }, [effectiveProfile, forceFullMode]);
+
+  const useLiteCad = effectiveProfile === 'compatibility' && !forceFullMode;
 
   const handleSelectSection = useCallback((next: WorkspaceSection) => {
     setChromeHidden(false);
@@ -221,13 +253,27 @@ export default function App() {
             transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
             className="h-full w-full"
           >
-            {section === 'platonic' && (
-              <PlatonicWorkspace onFullscreenChange={setChromeHidden} />
-            )}
-            {section === 'maquetas' && <MaquetasWorkspace />}
-            {section === 'cad' && (
-              <LessCadWorkspace onFullscreenChange={setChromeHidden} />
-            )}
+            <Suspense
+              fallback={
+                <div className="flex h-full w-full items-center justify-center bg-[#F1F4F8] text-xs font-semibold text-slate-500">
+                  Cargando espacio de trabajo…
+                </div>
+              }
+            >
+              {section === 'platonic' && (
+                <PlatonicWorkspace onFullscreenChange={setChromeHidden} />
+              )}
+              {section === 'maquetas' && <MaquetasWorkspace />}
+              {section === 'cad' &&
+                (useLiteCad ? (
+                  <LessCadLiteWorkspace
+                    onFullscreenChange={setChromeHidden}
+                    onRequestFullMode={() => setForceFullMode(true)}
+                  />
+                ) : (
+                  <LessCadWorkspace onFullscreenChange={setChromeHidden} />
+                ))}
+            </Suspense>
           </motion.div>
         </AnimatePresence>
       </div>

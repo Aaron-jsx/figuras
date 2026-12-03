@@ -62,6 +62,24 @@ export default defineConfig(() => {
     worker: {
       format: 'es' as const,
     },
+    build: {
+      target: ['chrome100', 'edge100', 'firefox102', 'safari15'],
+      cssTarget: 'chrome100',
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/three/')) return 'vendor-three';
+            if (id.includes('node_modules/@mlightcad/')) return 'vendor-cad';
+            if (id.includes('node_modules/pdfjs-dist/') || id.includes('node_modules/pdf-lib/')) {
+              return 'vendor-pdf';
+            }
+            if (id.includes('node_modules/tesseract.js/')) return 'vendor-ocr';
+            if (id.includes('node_modules/motion/')) return 'vendor-motion';
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

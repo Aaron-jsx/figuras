@@ -127,6 +127,7 @@ function saveGroupState(groupId: string, state: SavedExerciseCalcoState): void {
 export function CalcoModeWorkspace({
   scene: initialScene,
   exercises,
+  onSelectExerciseInCalco,
   onExit,
 }: CalcoModeWorkspaceProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -165,18 +166,24 @@ export function CalcoModeWorkspace({
   const currentGroup = groups[activeGroupIdx] ?? null;
   const currentSheet = currentGroup?.sheets[activeSheetIdx] ?? null;
 
+  const isRasterScene = Boolean(initialScene.rasterImageUrl);
+
   // Active scene for Individual / Figure mode (cached per sheet, zero DWG re-parse)
   const activeScene: CalcoSceneData = useMemo(() => {
-    if (db && currentSheet) {
+    if (isRasterScene || !db) {
+      return initialScene;
+    }
+    if (currentSheet) {
       return getCalcoSheetScene(db, currentSheet);
     }
     return initialScene;
-  }, [db, currentSheet, initialScene]);
+  }, [db, currentSheet, initialScene, isRasterScene]);
 
-  // Smart prefetch of previous & next exercises
+  // Smart prefetch of previous & next exercises (DWG only)
   useEffect(() => {
+    if (isRasterScene || !db) return;
     return prefetchAdjacentExercises(db, groups, activeGroupIdx);
-  }, [db, groups, activeGroupIdx]);
+  }, [db, groups, activeGroupIdx, isRasterScene]);
 
   // Visual tracing settings & intelligent lighting profiles
   const [lightProfile, setLightProfile] = useState<CalcoLightProfile>('normal');
@@ -402,8 +409,11 @@ export function CalcoModeWorkspace({
       setActiveTileIdx(0);
       setHiddenLayers(new Set());
       showExerciseTransition(targetGroup);
+      if ((isRasterScene || !db) && targetGroup.sheets[clampedSheet]) {
+        onSelectExerciseInCalco?.(targetGroup.sheets[clampedSheet]);
+      }
     },
-    [groups, showExerciseTransition]
+    [db, groups, isRasterScene, onSelectExerciseInCalco, showExerciseTransition]
   );
 
   const switchSheetWithinGroup = useCallback(
@@ -1214,11 +1224,16 @@ export function CalcoModeWorkspace({
             <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-black/10 bg-white/95 p-1 text-[#0B0F19] shadow-lg backdrop-blur-md">
               <div className="flex items-center rounded-xl bg-black/[0.04] p-0.5">
                 {(
-                  [
-                    ['continuo', 'Continuo'],
-                    ['individual', 'Individual'],
-                    ['figure', 'Figura'],
-                  ] as const
+                  isRasterScene
+                    ? ([
+                        ['individual', 'Individual'],
+                        ['figure', 'Figura'],
+                      ] as const)
+                    : ([
+                        ['continuo', 'Continuo'],
+                        ['individual', 'Individual'],
+                        ['figure', 'Figura'],
+                      ] as const)
                 ).map(([m, label]) => (
                   <button
                     key={m}

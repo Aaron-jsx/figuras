@@ -41,7 +41,19 @@
   body,
   #root {
     height: 100%;
+    min-height: 100vh;
     min-height: 100dvh;
+  }
+
+  /* Lite Profile (Intel HD 3000 / Win7 / Low-RAM Android): eliminate expensive GPU blurs */
+  html[data-perf-profile="lite"] * {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  html[data-perf-profile="lite"] .backdrop-blur-md,
+  html[data-perf-profile="lite"] .backdrop-blur-sm,
+  html[data-perf-profile="lite"] .backdrop-blur-xl {
+    background-color: rgba(255, 255, 255, 0.98) !important;
   }
 
   button,

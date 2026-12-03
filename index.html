@@ -24,9 +24,199 @@
       href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
+    <style>
+      #lesscad-boot-shell {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: #f1f4f8;
+        color: #0b0f19;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      }
+      .lc-boot-card {
+        width: 100%;
+        max-width: 440px;
+        background: #ffffff;
+        border: 1px solid #dbe2ec;
+        border-radius: 18px;
+        padding: 22px;
+        box-shadow: 0 16px 40px rgba(15, 23, 42, 0.08);
+      }
+      .lc-boot-title { font-size: 16px; font-weight: 800; margin: 0 0 6px; }
+      .lc-boot-sub { font-size: 12px; color: #475569; margin: 0 0 14px; line-height: 1.45; }
+      .lc-boot-bar { height: 5px; background: #e2e8f0; border-radius: 99px; overflow: hidden; }
+      .lc-boot-fill { width: 45%; height: 100%; background: #1e40af; border-radius: 99px; animation: lcSlide 1.2s ease-in-out infinite; }
+      @keyframes lcSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(240%); } }
+      .lc-boot-actions { display: none; margin-top: 14px; flex-wrap: wrap; gap: 8px; }
+      .lc-boot-btn {
+        font-size: 12px;
+        font-weight: 700;
+        padding: 8px 12px;
+        border-radius: 10px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #0b0f19;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-block;
+      }
+      .lc-boot-btn.primary { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }
+      .lc-boot-diag { display: none; margin-top: 12px; background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 10px; font-size: 11px; white-space: pre-wrap; max-height: 180px; overflow: auto; }
+    </style>
+    <script>
+      // 1. Universal ES Polyfills for Windows 7 (Chrome 109, Edge 109, Firefox ESR 115)
+      (function () {
+        if (typeof Promise !== 'undefined' && !Promise.withResolvers) {
+          Promise.withResolvers = function () {
+            var resolve, reject;
+            var promise = new Promise(function (res, rej) {
+              resolve = res;
+              reject = rej;
+            });
+            return { promise: promise, resolve: resolve, reject: reject };
+          };
+        }
+        if (!Array.prototype.at) {
+          Array.prototype.at = function (n) {
+            n = Math.trunc(n) || 0;
+            if (n < 0) n += this.length;
+            if (n < 0 || n >= this.length) return undefined;
+            return this[n];
+          };
+        }
+        if (!Array.prototype.findLast) {
+          Array.prototype.findLast = function (cb, thisArg) {
+            for (var i = this.length - 1; i >= 0; i--) {
+              if (cb.call(thisArg, this[i], i, this)) return this[i];
+            }
+            return undefined;
+          };
+        }
+        if (!Object.hasOwn) {
+          Object.hasOwn = function (obj, prop) {
+            return Object.prototype.hasOwnProperty.call(obj, prop);
+          };
+        }
+        if (typeof crypto !== 'undefined' && !crypto.randomUUID) {
+          crypto.randomUUID = function () {
+            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+              var r = (Math.random() * 16) | 0;
+              var v = c === 'x' ? r : (r & 0x3) | 0x8;
+              return v.toString(16);
+            });
+          };
+        }
+        if (typeof window.structuredClone !== 'function') {
+          window.structuredClone = function (val) {
+            return JSON.parse(JSON.stringify(val));
+          };
+        }
+
+        // 2. Boot Fault Detection & Watchdog (prevents permanent blank screen)
+        window.__LESSCAD_BOOT_STAGE__ = 'html_parsed';
+        window.__LESSCAD_BOOT_ERRORS__ = [];
+        window.__LESSCAD_BOOTED__ = false;
+
+        function recordBootErr(msg) {
+          try {
+            window.__LESSCAD_BOOT_ERRORS__.push(String(msg).slice(0, 300));
+            localStorage.setItem(
+              'lesscad:boot-failures',
+              JSON.stringify({
+                at: Date.now(),
+                stage: window.__LESSCAD_BOOT_STAGE__,
+                errors: window.__LESSCAD_BOOT_ERRORS__.slice(-6),
+              })
+            );
+          } catch (e) {}
+        }
+
+        function showRecoveryBanner(reason) {
+          if (window.__LESSCAD_BOOTED__) return;
+          var shell = document.getElementById('lesscad-boot-shell');
+          if (!shell) return;
+          var sub = document.getElementById('lc-boot-sub');
+          var acts = document.getElementById('lc-boot-actions');
+          var bar = document.getElementById('lc-boot-bar');
+          if (sub) {
+            sub.textContent =
+              'Se detectó un problema al iniciar (' + reason + '). Puedes abrir el Modo Recuperación ligero al instante.';
+          }
+          if (bar) bar.style.display = 'none';
+          if (acts) acts.style.display = 'flex';
+        }
+
+        window.addEventListener('error', function (ev) {
+          var msg = (ev && ev.message) || 'Error de script';
+          recordBootErr(msg);
+          showRecoveryBanner(msg);
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          var reason = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'Promesa rechazada';
+          recordBootErr(reason);
+        });
+
+        window.__LESSCAD_BOOT_OK__ = function () {
+          window.__LESSCAD_BOOTED__ = true;
+          window.__LESSCAD_BOOT_STAGE__ = 'react_mounted';
+          var shell = document.getElementById('lesscad-boot-shell');
+          if (shell && shell.parentNode) shell.parentNode.removeChild(shell);
+        };
+
+        window.setTimeout(function () {
+          if (!window.__LESSCAD_BOOTED__) {
+            recordBootErr('Tiempo de arranque excedido en etapa: ' + window.__LESSCAD_BOOT_STAGE__);
+            showRecoveryBanner('carga lenta o módulo bloqueado');
+          }
+        }, 9000);
+      })();
+    </script>
   </head>
   <body class="bg-[#F1F4F8] text-[#0B0F19] antialiased selection:bg-[#1E40AF]/15 selection:text-[#1E40AF]">
+    <div id="lesscad-boot-shell">
+      <div class="lc-boot-card">
+        <h1 class="lc-boot-title">Iniciando LessCAD…</h1>
+        <p class="lc-boot-sub" id="lc-boot-sub">
+          Preparando espacio de trabajo y detectando capacidades gráficas del equipo.
+        </p>
+        <div class="lc-boot-bar" id="lc-boot-bar"><div class="lc-boot-fill"></div></div>
+        <div class="lc-boot-actions" id="lc-boot-actions">
+          <a href="/recovery.html" class="lc-boot-btn primary">Abrir Modo Recuperación (Lite)</a>
+          <button type="button" class="lc-boot-btn" onclick="window.location.reload()">Reintentar</button>
+          <button type="button" class="lc-boot-btn" id="lc-btn-diag">Ver diagnóstico</button>
+        </div>
+        <pre class="lc-boot-diag" id="lc-boot-diag"></pre>
+      </div>
+    </div>
     <div id="root"></div>
+    <script>
+      (function () {
+        var btn = document.getElementById('lc-btn-diag');
+        var pre = document.getElementById('lc-boot-diag');
+        if (btn && pre) {
+          btn.onclick = function () {
+            var c = document.createElement('canvas');
+            var c2 = document.createElement('canvas');
+            var gl1 = !!(c.getContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+            var gl2 = !!(c.getContext && c.getContext('webgl2'));
+            pre.textContent = [
+              'Navegador: ' + navigator.userAgent,
+              'Resolución: ' + window.screen.width + 'x' + window.screen.height,
+              'Canvas 2D: ' + !!(c2.getContext && c2.getContext('2d')),
+              'WebGL 1: ' + gl1 + ' | WebGL 2: ' + gl2,
+              'WebAssembly: ' + (typeof WebAssembly === 'object'),
+              'Etapa: ' + window.__LESSCAD_BOOT_STAGE__,
+              'Errores: ' + (window.__LESSCAD_BOOT_ERRORS__ || []).join(' | ')
+            ].join('\n');
+            pre.style.display = pre.style.display === 'block' ? 'none' : 'block';
+          };
+        }
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

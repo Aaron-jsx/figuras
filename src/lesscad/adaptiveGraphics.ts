@@ -93,6 +93,10 @@ export function probeDeviceGraphics(): DeviceGraphicsReport {
   const isAndroid = /Android/i.test(ua);
   const isSamsungDeviceOrBrowser = /SamsungBrowser|SM-[A-Z0-9]+|SAMSUNG/i.test(ua);
   const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isWin7 = /Windows NT 6\.1/i.test(ua);
+  const chromeMatch = ua.match(/Chrome\/(\d+)/i);
+  const chromeMajor = chromeMatch ? Number(chromeMatch[1]) : null;
+  const isLegacyBrowser = chromeMajor !== null && chromeMajor <= 109;
   const hardwareConcurrency =
     typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
   const deviceMemoryGb =
@@ -147,17 +151,36 @@ export function probeDeviceGraphics(): DeviceGraphicsReport {
     gpuRenderer
   );
 
+  const isLegacyIntelGpu =
+    /Intel.*HD Graphics\s*(2000|3000|4000|Family)?\b/i.test(gpuRenderer) ||
+    /Direct3D9|D3D9/i.test(gpuRenderer);
+
+  // Check if previous boot failed (avoid repeated crash loops)
+  let hadBootFailure = false;
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('lesscad:boot-failures')) {
+      hadBootFailure = true;
+    }
+  } catch {
+    // Ignore storage error
+  }
+
   // Choose safe adaptive profile
   let recommendedProfile: Exclude<RenderProfileId, 'auto'> = 'advanced';
   if (
+    hadBootFailure ||
     isSoftwareRenderer ||
+    isLegacyIntelGpu ||
+    isWin7 ||
+    isLegacyBrowser ||
     webglVersion === 'No disponible' ||
     (maxTextureSize !== null && maxTextureSize < 4096) ||
+    (deviceMemoryGb !== null && deviceMemoryGb <= 4 && hardwareConcurrency <= 4) ||
     (isAndroid && deviceMemoryGb !== null && deviceMemoryGb <= 3) ||
     /Mali-4|Mali-T|Adreno \(TM\) [34]/i.test(gpuRenderer)
   ) {
     recommendedProfile = 'compatibility';
-  } else if (isAndroid || isIOS || isMobileGpu || viewportWidth < 900) {
+  } else if (isAndroid || isIOS || isMobileGpu || isSamsungDeviceOrBrowser || viewportWidth < 900) {
     recommendedProfile = 'optimized';
   }
 
@@ -188,4 +211,13 @@ export function resolveEffectiveProfile(
   report: DeviceGraphicsReport
 ): Exclude<RenderProfileId, 'auto'> {
   return preferred === 'auto' ? report.recommendedProfile : preferred;
+}
+
+export function applyPerfProfileAttribute(
+  profile: Exclude<RenderProfileId, 'auto'>
+): void {
+  if (typeof document === 'undefined') return;
+  const tag =
+    profile === 'compatibility' ? 'lite' : profile === 'optimized' ? 'balanced' : 'ultra';
+  document.documentElement.setAttribute('data-perf-profile', tag);
 }

@@ -134,6 +134,10 @@
     </header>
     <main>
       <aside id="sidebar">
+        <div style="display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
+          <button type="button" id="tabDwg" class="primary" style="flex:1;padding:6px 8px;font-size:11px;">AutoCAD (309)</button>
+          <button type="button" id="tabPdf" style="flex:1;padding:6px 8px;font-size:11px;">PDF (7)</button>
+        </div>
         <div class="search-box">
           <input type="text" id="searchInput" placeholder="Buscar lámina o tema (ej. 32, cubierta)…" />
           <label style="font-size:11px;display:flex;align-items:center;gap:6px;">
@@ -144,6 +148,7 @@
       </aside>
       <section class="viewer" id="viewer">
         <canvas id="cadCanvas"></canvas>
+        <iframe id="pdfFrame" title="GEOMETRIA DESCRIPTIVA.pdf" style="display:none;width:100%;height:100%;border:0;background:#fff;"></iframe>
         <div class="toolbar">
           <button type="button" id="btnZoomIn">+</button>
           <button type="button" id="btnZoomOut">-</button>
@@ -183,6 +188,67 @@
         var ctx = canvas.getContext('2d');
         var listEl = document.getElementById('sheetList');
         var searchEl = document.getElementById('searchInput');
+        var tabDwg = document.getElementById('tabDwg');
+        var tabPdf = document.getElementById('tabPdf');
+        var pdfFrame = document.getElementById('pdfFrame');
+        var toolbar = document.querySelector('.toolbar');
+        var activeProject = 'dwg';
+        var pdfSheets = [
+          { page: 1, code: 'LAMINA 23', title: 'GEOMETRIA DESCRIPTIVA · Pág. 1' },
+          { page: 2, code: 'LAMINA 24', title: 'GEOMETRIA DESCRIPTIVA · Pág. 2' },
+          { page: 3, code: 'LAMINA 25', title: 'GEOMETRIA DESCRIPTIVA · Pág. 3' },
+          { page: 4, code: 'LAMINA 26', title: 'GEOMETRIA DESCRIPTIVA · Pág. 4' },
+          { page: 5, code: 'LAMINA 27', title: 'GEOMETRIA DESCRIPTIVA · Pág. 5' },
+          { page: 6, code: 'LAMINA 28', title: 'GEOMETRIA DESCRIPTIVA · Pág. 6' },
+          { page: 7, code: 'LAMINA 29', title: 'GEOMETRIA DESCRIPTIVA · Pág. 7' }
+        ];
+        var activePdfPage = 1;
+
+        function renderPdfList() {
+          var q = (searchEl.value || '').toLowerCase().trim();
+          var html = '';
+          for (var i = 0; i < pdfSheets.length; i++) {
+            var p = pdfSheets[i];
+            if (q && (p.code + ' ' + p.title).toLowerCase().indexOf(q) === -1) continue;
+            var cls = p.page === activePdfPage ? 'sheet-item active' : 'sheet-item';
+            html += '<div class="' + cls + '" data-page="' + p.page + '">' +
+              '<div class="sheet-code">' + p.code + '</div>' +
+              '<div class="sheet-title">' + p.title + '</div></div>';
+          }
+          listEl.innerHTML = html || '<div style="padding:12px;font-size:12px;color:#64748b;">Sin resultados</div>';
+          var nodes = listEl.querySelectorAll('.sheet-item');
+          for (var j = 0; j < nodes.length; j++) {
+            nodes[j].onclick = function () {
+              activePdfPage = parseInt(this.getAttribute('data-page'), 10) || 1;
+              pdfFrame.src = '/pdf/GEOMETRIA_DESCRIPTIVA.pdf#page=' + activePdfPage;
+              renderPdfList();
+            };
+          }
+        }
+
+        function setProject(proj) {
+          activeProject = proj;
+          if (proj === 'pdf') {
+            tabPdf.className = 'primary';
+            tabDwg.className = '';
+            canvas.style.display = 'none';
+            toolbar.style.display = 'none';
+            pdfFrame.style.display = 'block';
+            pdfFrame.src = '/pdf/GEOMETRIA_DESCRIPTIVA.pdf#page=' + activePdfPage;
+            renderPdfList();
+          } else {
+            tabDwg.className = 'primary';
+            tabPdf.className = '';
+            pdfFrame.style.display = 'none';
+            canvas.style.display = 'block';
+            toolbar.style.display = 'flex';
+            renderList();
+            render();
+          }
+        }
+
+        tabDwg.onclick = function () { setProject('dwg'); };
+        tabPdf.onclick = function () { setProject('pdf'); };
         var hideEmptyEl = document.getElementById('hideEmpty');
         var viewerEl = document.getElementById('viewer');
 

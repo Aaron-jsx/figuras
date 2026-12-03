@@ -84,6 +84,11 @@ export function PdfProjectViewer({
   onStatus,
 }: PdfProjectViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const onSheetsLoadedRef = useRef(onSheetsLoaded);
+  onSheetsLoadedRef.current = onSheetsLoaded;
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pages, setPages] = useState<PdfSheetPage[]>([]);
@@ -195,8 +200,8 @@ export function PdfProjectViewer({
             geometryCount: 10,
             isEmptyTemplate: false,
           }));
-          onSheetsLoaded?.(sheets, builtPages);
-          onStatus?.(`Proyecto PDF cargado (${builtPages.length} láminas)`);
+          onSheetsLoadedRef.current?.(sheets, builtPages);
+          onStatusRef.current?.(`Proyecto PDF cargado (${builtPages.length} láminas)`);
         }
       } catch (err) {
         if (!cancelled) {
@@ -209,7 +214,7 @@ export function PdfProjectViewer({
     return () => {
       cancelled = true;
     };
-  }, [file, url, projectKey, onSheetsLoaded, onStatus]);
+  }, [file, url, projectKey]);
 
   // Fit all sheets on load or when zoomSignal triggers
   useEffect(() => {

@@ -360,6 +360,13 @@ export function LessCadLiteWorkspace({
         name: 'OPERATIVIDAD DE LA DESCRIPTIVA - copia.dwg (Modo Lite)',
         kind: 'dwg',
       },
+      {
+        id: 'pdf-geometria',
+        name: 'GEOMETRIA DESCRIPTIVA.pdf',
+        kind: 'pdf',
+        sheetCount: 7,
+        isPreloaded: true,
+      },
     ],
     []
   );
@@ -372,7 +379,7 @@ export function LessCadLiteWorkspace({
         className="absolute inset-0 h-full w-full touch-none"
         onWheel={(e) => {
           const factor = e.deltaY < 0 ? 1.14 : 0.88;
-          camRef.current.scale = Math.max(0.015, Math.min(25, camRef.current.scale * factor));
+          camRef.current.scale = Math.max(0.0001, Math.min(200, camRef.current.scale * factor));
           scheduleDraw();
         }}
         onPointerDown={(e) => {
@@ -615,7 +622,12 @@ export function LessCadLiteWorkspace({
         }}
         projects={projects}
         activeProjectId="dwg-main"
-        onSelectProject={() => {}}
+        onSelectProject={(id) => {
+          if (id === 'pdf-geometria' && onRequestFullMode) {
+            setProjectOpen(false);
+            onRequestFullMode();
+          }
+        }}
         onClose={() => setProjectOpen(false)}
         onImportNewFile={() => {
           if (onRequestFullMode) onRequestFullMode();

@@ -15,6 +15,7 @@ export interface WorkspaceProjectItem {
   name: string;
   kind: 'dwg' | 'pdf';
   file?: File;
+  url?: string;
 }
 
 interface ProjectSheetProps {

@@ -91,6 +91,7 @@ export interface CalcoSceneData {
   bounds: WorldBox2D;
   geometryBounds: WorldBox2D;
   drawables: CalcoDrawable[];
+  rasterImageUrl?: string;
   insunits: number;
   categoryCounts: Record<CalcoCategory, number>;
   layers: CalcoLayerInfo[];

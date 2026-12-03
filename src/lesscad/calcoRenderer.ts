@@ -98,6 +98,8 @@ export class CalcoLightTableRenderer {
   };
   private frameTimestamps: number[] = [];
   private onCameraSync?: (cam: CalcoCameraState) => void;
+  private rasterImg: HTMLImageElement | null = null;
+  private rasterUrl: string | null = null;
 
   constructor(canvas: HTMLCanvasElement, onCameraSync?: (cam: CalcoCameraState) => void) {
     this.canvas = canvas;
@@ -129,6 +131,21 @@ export class CalcoLightTableRenderer {
   public setScene(scene: CalcoSceneData): void {
     this.scene = scene;
     const t0 = performance.now();
+
+    if (scene.rasterImageUrl) {
+      if (this.rasterUrl !== scene.rasterImageUrl) {
+        this.rasterUrl = scene.rasterImageUrl;
+        const img = new Image();
+        img.onload = () => {
+          this.rasterImg = img;
+          this.scheduleRender();
+        };
+        img.src = scene.rasterImageUrl;
+      }
+    } else {
+      this.rasterUrl = null;
+      this.rasterImg = null;
+    }
 
     // Group geometry by (category, layer) into pre-compiled world-space Path2D objects
     const bucketMap = new Map<string, CompiledBucket>();
@@ -386,6 +403,21 @@ export class CalcoLightTableRenderer {
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    if (this.scene.rasterImageUrl && this.rasterImg) {
+      const b = this.scene.bounds;
+      const bw = Math.max(1, b.maxX - b.minX);
+      const bh = Math.max(1, b.maxY - b.minY);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (this.style.invertColors) {
+        ctx.filter = 'invert(1)';
+      }
+      ctx.translate(b.minX, b.maxY);
+      ctx.scale(1, -1);
+      ctx.drawImage(this.rasterImg, 0, 0, bw, bh);
+      ctx.restore();
+    }
 
     const basePrincipalW = this.style.principalWidthPx / pxPerUnit;
     const baseAuxW =

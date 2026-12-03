@@ -33,6 +33,19 @@ export async function loadPdfDocumentFromFile(
   return task.promise;
 }
 
+export async function loadPdfDocumentFromUrl(
+  url: string
+): Promise<pdfjsLib.PDFDocumentProxy> {
+  ensurePdfWorker();
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`No se pudo cargar el PDF (${res.status}).`);
+  }
+  const data = new Uint8Array(await res.arrayBuffer());
+  const task = pdfjsLib.getDocument({ data });
+  return task.promise;
+}
+
 export async function renderPdfPageToImage(
   pdfDoc: pdfjsLib.PDFDocumentProxy,
   pageNumber: number,

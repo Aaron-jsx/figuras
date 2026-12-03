@@ -1,80 +1,206 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Lock,
-  Maximize2,
-  ScanSearch,
-  Sun,
-  Unlock,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
-import type { CadTheme } from '../../lesscad/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CalcoSceneData } from '../../lesscad/calcoModel';
 import {
   loadPdfDocumentFromFile,
+  loadPdfDocumentFromUrl,
   type RenderedPdfPage,
   renderPdfPageToImage,
 } from '../../lesscad/pdfPageLoader';
+import type { CadTheme, ExerciseSheet, WorldBox2D } from '../../lesscad/types';
+
+export interface PdfSheetPage extends RenderedPdfPage {
+  id: string;
+  code: string;
+  title: string;
+  /** World bounds inside the 2D PDF grid (mm-like units, 297x210 per sheet) */
+  gridBounds: WorldBox2D;
+}
+
+export function buildPdfCalcoScene(page: PdfSheetPage): CalcoSceneData {
+  const aspect = page.width > 0 && page.height > 0 ? page.width / page.height : 297 / 210;
+  const w = 297;
+  const h = Math.round((w / aspect) * 10) / 10;
+  const bounds: WorldBox2D = { minX: 0, minY: 0, maxX: w, maxY: h };
+  return {
+    id: page.id,
+    title: `${page.code} · ${page.title}`,
+    bounds,
+    geometryBounds: bounds,
+    drawables: [],
+    rasterImageUrl: page.dataUrl,
+    insunits: 4, // mm
+    categoryCounts: {
+      principal: 1,
+      auxiliar: 0,
+      visibilidad: 0,
+      cotas: 0,
+      textos: 0,
+      marco: 0,
+    },
+    layers: [{ name: 'PDF', count: 1 }],
+    extractTimeMs: 1,
+  };
+}
+
+function extractPageMeta(page: RenderedPdfPage): { code: string; title: string } {
+  const joined = page.embeddedTokens.join(' ');
+  const m = joined.match(/LAMINA\s+(\d+)/i);
+  const code = m ? `LAMINA ${m[1]}` : `PÁG ${page.pageNumber}`;
+  const cleanTokens = page.embeddedTokens
+    .filter((t) => !/^(LAMINA|\d+)$/.test(t))
+    .slice(0, 8);
+  const title =
+    cleanTokens.length > 0 ? cleanTokens.join(' ') : `Lámina ${page.pageNumber}`;
+  return { code, title };
+}
 
 interface PdfProjectViewerProps {
-  file: File;
+  projectKey: string;
+  file?: File;
+  url?: string;
   theme: CadTheme;
-  onSearchInDwg?: (page: RenderedPdfPage) => void;
+  focusedSheetId?: string | null;
+  zoomSignal?: number;
+  onSheetsLoaded?: (sheets: ExerciseSheet[], pages: PdfSheetPage[]) => void;
+  onSelectSheet: (sheet: ExerciseSheet, page: PdfSheetPage, anchor: { x: number; y: number }) => void;
+  onOpenCalcoPage: (page: PdfSheetPage) => void;
   onStatus?: (msg: string) => void;
 }
 
+const SHEET_W = 297;
+const SHEET_H = 210;
+const GAP_X = 36;
+const GAP_Y = 44;
+
 export function PdfProjectViewer({
+  projectKey,
   file,
+  url,
   theme,
-  onSearchInDwg,
+  focusedSheetId,
+  zoomSignal,
+  onSheetsLoaded,
+  onSelectSheet,
   onStatus,
 }: PdfProjectViewerProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pages, setPages] = useState<RenderedPdfPage[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [calcoLightMode, setCalcoLightMode] = useState(false);
-  const [touchLocked, setTouchLocked] = useState(false);
+  const [pages, setPages] = useState<PdfSheetPage[]>([]);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const dragRef = useRef<{ active: boolean; sx: number; sy: number; px: number; py: number }>({
-    active: false,
-    sx: 0,
-    sy: 0,
-    px: 0,
-    py: 0,
-  });
+  // Camera state: world center (cx, cy) and scale (px per world unit)
+  const [cam, setCam] = useState({ cx: 0, cy: 0, scale: 1 });
+  const dragRef = useRef<{
+    active: boolean;
+    sx: number;
+    sy: number;
+    cx: number;
+    cy: number;
+    moved: boolean;
+  }>({ active: false, sx: 0, sy: 0, cx: 0, cy: 0, moved: false });
+
+  const fitBox = useCallback((box: WorldBox2D) => {
+    const el = containerRef.current;
+    const vw = el?.clientWidth || window.innerWidth;
+    const vh = el?.clientHeight || window.innerHeight;
+    // Safe viewport margins avoiding top floating bar and bottom dock
+    const safeTop = 128;
+    const safeBottom = 96;
+    const safeX = 32;
+    const availW = Math.max(200, vw - safeX * 2);
+    const availH = Math.max(180, vh - safeTop - safeBottom);
+    const bw = Math.max(1, box.maxX - box.minX);
+    const bh = Math.max(1, box.maxY - box.minY);
+    const scale = Math.min(availW / bw, availH / bh) * 0.94;
+    const cx = (box.minX + box.maxX) / 2;
+    const cy = (box.minY + box.maxY) / 2 - (safeTop - safeBottom) / (2 * Math.max(0.05, scale));
+    setCam({ cx, cy, scale });
+  }, []);
+
+  const worldBounds = useMemo<WorldBox2D | null>(() => {
+    if (pages.length === 0) return null;
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of pages) {
+      minX = Math.min(minX, p.gridBounds.minX);
+      minY = Math.min(minY, p.gridBounds.minY);
+      maxX = Math.max(maxX, p.gridBounds.maxX);
+      maxY = Math.max(maxY, p.gridBounds.maxY);
+    }
+    return { minX, minY, maxX, maxY };
+  }, [pages]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setPages([]);
-    setCurrentPage(1);
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-    setCalcoLightMode(false);
-    setTouchLocked(false);
 
     (async () => {
       try {
-        const doc = await loadPdfDocumentFromFile(file);
-        const total = doc.numPages;
-        const first = await renderPdfPageToImage(doc, 1, 1440);
-        if (cancelled) return;
-        setPages([first]);
-        setLoading(false);
-        onStatus?.(`PDF cargado: ${file.name} (${total} pág${total > 1 ? 's' : ''})`);
+        const doc = file
+          ? await loadPdfDocumentFromFile(file)
+          : url
+          ? await loadPdfDocumentFromUrl(url)
+          : null;
+        if (!doc) throw new Error('Sin origen PDF.');
 
-        for (let p = 2; p <= total; p++) {
-          if (cancelled) break;
-          const rendered = await renderPdfPageToImage(doc, p, 1440);
-          if (cancelled) break;
-          setPages((prev) => [...prev, rendered]);
+        const total = doc.numPages;
+        const cols = total <= 2 ? total : total <= 6 ? 3 : 4;
+        const builtPages: PdfSheetPage[] = [];
+
+        for (let p = 1; p <= total; p++) {
+          if (cancelled) return;
+          const rendered = await renderPdfPageToImage(doc, p, 1280);
+          if (cancelled) return;
+          const col = (p - 1) % cols;
+          const row = Math.floor((p - 1) / cols);
+          const minX = col * (SHEET_W + GAP_X);
+          const minY = row * (SHEET_H + GAP_Y);
+          const { code, title } = extractPageMeta(rendered);
+          builtPages.push({
+            ...rendered,
+            id: `${projectKey}-page-${p}`,
+            code,
+            title,
+            gridBounds: {
+              minX,
+              minY,
+              maxX: minX + SHEET_W,
+              maxY: minY + SHEET_H,
+            },
+          });
+
+          // Show first batch immediately and update progressively
+          if (p === 1 || p === total || p % 2 === 0) {
+            const snapshot = [...builtPages];
+            setPages(snapshot);
+            if (p === 1) {
+              setLoading(false);
+            }
+          }
+        }
+
+        if (!cancelled && builtPages.length > 0) {
+          const sheets: ExerciseSheet[] = builtPages.map((pg, idx) => ({
+            id: pg.id,
+            index: idx + 1,
+            code: pg.code,
+            title: pg.title,
+            bounds: pg.gridBounds,
+            entityCount: 1,
+            geometryCount: 10,
+            isEmptyTemplate: false,
+          }));
+          onSheetsLoaded?.(sheets, builtPages);
+          onStatus?.(`Proyecto PDF cargado (${builtPages.length} láminas)`);
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'No se pudo abrir el archivo PDF.');
+          setError(err instanceof Error ? err.message : 'No se pudo cargar el PDF.');
           setLoading(false);
         }
       }
@@ -83,188 +209,141 @@ export function PdfProjectViewer({
     return () => {
       cancelled = true;
     };
-  }, [file, onStatus]);
+  }, [file, url, projectKey, onSheetsLoaded, onStatus]);
 
-  const activePage = pages.find((p) => p.pageNumber === currentPage) ?? pages[0] ?? null;
+  // Fit all sheets on load or when zoomSignal triggers
+  useEffect(() => {
+    if (worldBounds) {
+      fitBox(worldBounds);
+    }
+  }, [worldBounds, fitBox, zoomSignal]);
 
-  const resetView = useCallback(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  }, []);
+  // Zoom to specific sheet when selected from Exercises drawer
+  useEffect(() => {
+    if (!focusedSheetId) return;
+    const pg = pages.find((p) => p.id === focusedSheetId);
+    if (pg) fitBox(pg.gridBounds);
+  }, [focusedSheetId, pages, fitBox]);
 
-  const surfaceCls =
-    calcoLightMode || theme === 'light'
-      ? 'border-slate-900/10 bg-white/95 text-slate-900 shadow-[0_8px_24px_rgba(15,23,42,0.10)]'
-      : 'border-white/12 bg-[#141820]/92 text-slate-100 shadow-[0_12px_32px_rgba(0,0,0,0.45)]';
+  const toExerciseSheet = (pg: PdfSheetPage, idx: number): ExerciseSheet => ({
+    id: pg.id,
+    index: idx + 1,
+    code: pg.code,
+    title: pg.title,
+    bounds: pg.gridBounds,
+    entityCount: 1,
+    geometryCount: 10,
+    isEmptyTemplate: false,
+  });
+
+  const vw = containerRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1200);
+  const vh = containerRef.current?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 800);
 
   return (
     <div
-      className={`absolute inset-0 z-10 flex flex-col select-none ${
-        calcoLightMode
-          ? 'bg-white text-slate-900'
-          : theme === 'light'
-          ? 'bg-[#EEF2F6] text-slate-900'
-          : 'bg-[#0E1116] text-slate-100'
+      ref={containerRef}
+      className={`absolute inset-0 z-10 overflow-hidden touch-none select-none ${
+        theme === 'light' ? 'bg-[#F1F4F9] text-slate-900' : 'bg-[#0E1116] text-slate-100'
       }`}
+      onWheel={(e) => {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        setCam((prev) => ({
+          ...prev,
+          scale: Math.max(0.15, Math.min(8, prev.scale * factor)),
+        }));
+      }}
+      onPointerDown={(e) => {
+        dragRef.current = {
+          active: true,
+          sx: e.clientX,
+          sy: e.clientY,
+          cx: cam.cx,
+          cy: cam.cy,
+          moved: false,
+        };
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.sx;
+        const dy = e.clientY - dragRef.current.sy;
+        if (Math.hypot(dx, dy) > 5) dragRef.current.moved = true;
+        setCam((prev) => ({
+          ...prev,
+          cx: dragRef.current.cx - dx / prev.scale,
+          cy: dragRef.current.cy - dy / prev.scale,
+        }));
+      }}
+      onPointerUp={() => {
+        dragRef.current.active = false;
+      }}
+      onPointerCancel={() => {
+        dragRef.current.active = false;
+      }}
     >
-      {/* Interactive Sheet Viewport (leaves top bar area clear) */}
-      <div
-        className="relative flex-1 overflow-hidden pt-16 touch-none"
-        onWheel={(e) => {
-          if (touchLocked) return;
-          const factor = e.deltaY < 0 ? 1.12 : 0.89;
-          setZoom((z) => Math.max(0.4, Math.min(4, Number((z * factor).toFixed(2)))));
-        }}
-        onPointerDown={(e) => {
-          if (touchLocked) return;
-          dragRef.current = {
-            active: true,
-            sx: e.clientX,
-            sy: e.clientY,
-            px: pan.x,
-            py: pan.y,
-          };
-        }}
-        onPointerMove={(e) => {
-          if (!dragRef.current.active || touchLocked) return;
-          setPan({
-            x: dragRef.current.px + (e.clientX - dragRef.current.sx),
-            y: dragRef.current.py + (e.clientY - dragRef.current.sy),
-          });
-        }}
-        onPointerUp={() => {
-          dragRef.current.active = false;
-        }}
-        onPointerCancel={() => {
-          dragRef.current.active = false;
-        }}
-      >
-        {loading ? (
-          <div className="flex h-full items-center justify-center text-sm font-semibold opacity-75">
-            Renderizando PDF…
-          </div>
-        ) : error ? (
-          <div className="flex h-full items-center justify-center p-6 text-center text-sm text-rose-500">
-            {error}
-          </div>
-        ) : activePage ? (
-          <div className="flex h-full w-full items-center justify-center p-4 pb-6">
-            <img
-              src={activePage.dataUrl}
-              alt={`${file.name} - Página ${activePage.pageNumber}`}
-              draggable={false}
-              style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                filter: calcoLightMode ? 'contrast(1.15) brightness(1.06)' : undefined,
-              }}
-              className="max-h-full max-w-full rounded-sm bg-white object-contain shadow-[0_14px_40px_rgba(15,23,42,0.18)] transition-transform duration-75"
-            />
-          </div>
-        ) : null}
-
-        {/* Compact Floating Controls above bottom strip */}
-        {activePage && (
-          <div
-            className={`absolute right-3 bottom-3 z-20 flex items-center gap-1 rounded-2xl border px-1.5 py-1 backdrop-blur-md ${surfaceCls}`}
-          >
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.25).toFixed(2))))}
-              title="Alejar"
-              className="flex h-8 w-8 items-center justify-center rounded-xl hover:bg-current/10"
-            >
-              <ZoomOut className="h-4 w-4" />
-            </button>
-            <span className="min-w-[38px] text-center font-mono text-[11px] font-bold">
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
-              title="Acercar"
-              className="flex h-8 w-8 items-center justify-center rounded-xl hover:bg-current/10"
-            >
-              <ZoomIn className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={resetView}
-              title="Ajustar hoja"
-              className="flex h-8 w-8 items-center justify-center rounded-xl hover:bg-current/10"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCalcoLightMode((v) => !v);
-                if (calcoLightMode) setTouchLocked(false);
-              }}
-              title="Modo Calco (Mesa de Luz)"
-              className={`flex h-8 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold transition ${
-                calcoLightMode ? 'bg-amber-500 text-black' : 'hover:bg-current/10'
-              }`}
-            >
-              <Sun className="h-3.5 w-3.5" />
-              <span>Calcar</span>
-            </button>
-            {calcoLightMode && (
-              <button
-                type="button"
-                onClick={() => setTouchLocked((v) => !v)}
-                title={touchLocked ? 'Desbloquear hoja' : 'Bloquear hoja'}
-                className={`flex h-8 w-8 items-center justify-center rounded-xl ${
-                  touchLocked ? 'bg-rose-600 text-white' : 'hover:bg-current/10'
-                }`}
-              >
-                {touchLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-              </button>
-            )}
-            {onSearchInDwg && (
-              <button
-                type="button"
-                onClick={() => onSearchInDwg(activePage)}
-                title="Buscar esta lámina en el DWG"
-                className="flex h-8 items-center gap-1 rounded-xl bg-blue-600 px-2.5 text-[11px] font-bold text-white hover:bg-blue-500"
-              >
-                <ScanSearch className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Ir al DWG</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom Page Thumbnail Strip */}
-      {pages.length > 1 && !touchLocked && (
+      {loading && pages.length === 0 ? (
+        <div className="flex h-full items-center justify-center text-sm font-semibold opacity-70">
+          Cargando láminas del PDF…
+        </div>
+      ) : error ? (
+        <div className="flex h-full items-center justify-center p-6 text-center text-sm text-rose-500">
+          {error}
+        </div>
+      ) : (
         <div
-          className={`no-scrollbar flex items-center gap-2 overflow-x-auto border-t px-3 py-2 backdrop-blur-md ${surfaceCls}`}
+          style={{
+            transform: `translate(${vw / 2 - cam.cx * cam.scale}px, ${vh / 2 - cam.cy * cam.scale}px) scale(${cam.scale})`,
+            transformOrigin: '0 0',
+          }}
+          className="absolute top-0 left-0 will-change-transform"
         >
-          {pages.map((p) => {
-            const active = p.pageNumber === currentPage;
+          {pages.map((pg, idx) => {
+            const hovered = hoveredId === pg.id;
             return (
-              <button
-                key={p.pageNumber}
-                type="button"
-                onClick={() => {
-                  setCurrentPage(p.pageNumber);
-                  resetView();
+              <div
+                key={pg.id}
+                style={{
+                  left: pg.gridBounds.minX,
+                  top: pg.gridBounds.minY,
+                  width: SHEET_W,
+                  height: SHEET_H,
                 }}
-                className={`flex shrink-0 items-center gap-2 rounded-xl border p-1 pr-3 text-left transition ${
-                  active
-                    ? 'border-blue-500 bg-blue-600/12 ring-2 ring-blue-500/35'
-                    : 'border-current/12 opacity-75 hover:opacity-100'
+                onPointerEnter={() => setHoveredId(pg.id)}
+                onPointerLeave={() => setHoveredId((prev) => (prev === pg.id ? null : prev))}
+                onClick={(e) => {
+                  if (dragRef.current.moved) return;
+                  e.stopPropagation();
+                  onSelectSheet(toExerciseSheet(pg, idx), pg, {
+                    x: e.clientX,
+                    y: e.clientY,
+                  });
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  fitBox(pg.gridBounds);
+                }}
+                className={`group absolute cursor-pointer rounded-[2px] bg-white shadow-[0_6px_22px_rgba(15,23,42,0.14)] transition-shadow ${
+                  hovered ? 'ring-2 ring-blue-500 shadow-[0_12px_32px_rgba(37,99,235,0.28)]' : ''
                 }`}
               >
+                <div
+                  style={{ fontSize: 9 }}
+                  className={`pointer-events-none absolute -top-4 left-0 rounded px-1.5 py-0.5 font-mono font-bold transition ${
+                    hovered
+                      ? 'bg-blue-600 text-white'
+                      : theme === 'light'
+                      ? 'bg-slate-900/10 text-slate-700'
+                      : 'bg-white/12 text-slate-200'
+                  }`}
+                >
+                  {pg.code}
+                </div>
                 <img
-                  src={p.dataUrl}
-                  alt={`Pág ${p.pageNumber}`}
-                  className="h-9 w-12 rounded-md bg-white object-contain"
+                  src={pg.dataUrl}
+                  alt={pg.code}
+                  draggable={false}
+                  className="h-full w-full object-contain"
                 />
-                <span className="font-mono text-[11px] font-bold">
-                  Pág {p.pageNumber}
-                </span>
-              </button>
+              </div>
             );
           })}
         </div>

@@ -80,7 +80,11 @@ import {
 } from './lesscad/MeasurementOverlay';
 import { MeasurementsSheet } from './lesscad/MeasurementsSheet';
 import { PdfExportModal } from './lesscad/PdfExportModal';
-import { PdfProjectViewer } from './lesscad/PdfProjectViewer';
+import {
+  buildPdfCalcoScene,
+  PdfProjectViewer,
+  type PdfSheetPage,
+} from './lesscad/PdfProjectViewer';
 import { ProjectSheet, type WorkspaceProjectItem } from './lesscad/ProjectSheet';
 import { SheetContextMenu } from './lesscad/SheetContextMenu';
 
@@ -175,8 +179,19 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
   // Modo Calco (Digital Light Table) & Interactive Sheet Selection
   const [calcoScene, setCalcoScene] = useState<CalcoSceneData | null>(null);
-  const [pdfProjects, setPdfProjects] = useState<WorkspaceProjectItem[]>([]);
+  const [pdfProjects, setPdfProjects] = useState<WorkspaceProjectItem[]>([
+    {
+      id: 'pdf-geometria-descriptiva',
+      name: 'GEOMETRIA DESCRIPTIVA.pdf',
+      kind: 'pdf',
+      url: '/pdf/' + encodeURIComponent('GEOMETRIA DESCRIPTIVA.pdf'),
+    },
+  ]);
   const [activeProjectId, setActiveProjectId] = useState<string>('dwg-main');
+  const [pdfSheets, setPdfSheets] = useState<ExerciseSheet[]>([]);
+  const [pdfPages, setPdfPages] = useState<PdfSheetPage[]>([]);
+  const [pdfFocusedSheetId, setPdfFocusedSheetId] = useState<string | null>(null);
+  const [pdfZoomSignal, setPdfZoomSignal] = useState(0);
   const savedReturnViewRef = useRef<WorldBox2D | null>(null);
   const [hoveredSheet, setHoveredSheet] = useState<ExerciseSheet | null>(null);
   const [hoveredRect, setHoveredRect] = useState<{
@@ -493,6 +508,12 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
   };
 
   const handleSelectExercise = (exercise: ExerciseSheet) => {
+    if (activePdfProject) {
+      setActiveExerciseId(exercise.id);
+      setPdfFocusedSheetId(exercise.id);
+      notifyStatus(`#${String(exercise.index).padStart(2, '0')} · ${exercise.code}`);
+      return;
+    }
     const modelLayout = layouts.find((l) => l.isModel);
     if (modelLayout) {
       setActiveLayoutBtrId(modelLayout.blockTableRecordId);
@@ -504,6 +525,13 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
   const handleResetView = () => {
     setActiveExerciseId(null);
+    if (activePdfProject) {
+      setPdfFocusedSheetId(null);
+      setPdfZoomSignal((s) => s + 1);
+      setMoreMenuOpen(false);
+      notifyStatus('Vista ajustada al proyecto PDF');
+      return;
+    }
     lessCadEngine.resetView();
     setMoreMenuOpen(false);
     notifyStatus('Vista ajustada al plano');
@@ -869,7 +897,23 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
   const activeProject =
     projects.find((p) => p.id === activeProjectId) ?? projects[0];
-  const activePdfFile = activeProject?.kind === 'pdf' ? activeProject.file ?? null : null;
+  const activePdfProject = activeProject?.kind === 'pdf' ? activeProject : null;
+  const activeExercises = activePdfProject ? pdfSheets : exercises;
+
+  const openCalcoForSheet = useCallback(
+    (s: ExerciseSheet) => {
+      if (activePdfProject) {
+        const pg = pdfPages.find((p) => p.id === s.id);
+        if (pg) {
+          setCalcoScene(buildPdfCalcoScene(pg));
+          onFullscreenChange?.(true);
+        }
+        return;
+      }
+      openCalcoWithBounds(`${s.code} · ${s.title}`, s.bounds, s.id);
+    },
+    [activePdfProject, onFullscreenChange, openCalcoWithBounds, pdfPages]
+  );
 
   const displayTitle = (
     activeProject?.name ?? stats?.fileName ?? DEFAULT_DWG_FILENAME
@@ -1176,8 +1220,8 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
             </button>
 
-            {/* Desktop Layout / Presentation Switcher */}
-            {layouts.length > 0 && (
+            {/* Desktop Layout / Presentation Switcher (DWG only) */}
+            {!activePdfProject && layouts.length > 0 && (
               <div
                 data-tour="layout-selector"
                 className="no-scrollbar hidden items-center gap-0.5 overflow-x-auto rounded-xl bg-current/6 p-0.5 lg:flex"
@@ -1205,7 +1249,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             )}
 
             {/* Desktop Exercises Button */}
-            {exercises.length > 0 && (
+            {activeExercises.length > 0 && (
               <button
                 type="button"
                 data-tour="exercises-btn"
@@ -1222,7 +1266,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
                 <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
                 <span>Ejercicios</span>
                 <span className="font-mono-tabular rounded-md bg-blue-600/12 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
-                  {exercises.length}
+                  {activeExercises.length}
                 </span>
               </button>
             )}
@@ -1265,7 +1309,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
 
         {/* Mobile/Tablet Lightweight Floating Chips (No heavy outer box!) */}
         <div className="flex items-center justify-center gap-1.5 lg:hidden">
-          {layouts.length > 0 && (
+          {!activePdfProject && layouts.length > 0 && (
             <div className="pointer-events-auto relative">
               <button
                 type="button"
@@ -1324,7 +1368,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
             </div>
           )}
 
-          {exercises.length > 0 && (
+          {activeExercises.length > 0 && (
             <button
               type="button"
               data-tour="exercises-btn"
@@ -1340,7 +1384,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
               <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
               <span>Ejercicios</span>
               <span className="font-mono-tabular rounded-md bg-blue-600/12 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
-                {exercises.length}
+                {activeExercises.length}
               </span>
             </button>
           )}
@@ -1868,7 +1912,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
       <ExercisesSheet
         open={exercisesOpen}
         theme={theme}
-        exercises={exercises}
+        exercises={activeExercises}
         activeExerciseId={activeExerciseId}
         externalFilterQuery={visionFilterQuery}
         onClose={() => setExercisesOpen(false)}
@@ -1880,9 +1924,7 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
           setPdfInitialExercises(ids);
           setPdfModalOpen(true);
         }}
-        onOpenInCalco={(ex) =>
-          openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds, ex.id)
-        }
+        onOpenInCalco={(ex) => openCalcoForSheet(ex)}
       />
 
       <LayersSheet
@@ -2065,16 +2107,24 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         }}
         onOpenSheet={(s) => {
           setActiveExerciseId(s.id);
-          lessCadEngine.zoomToBox(s.bounds, 0.14);
+          if (activePdfProject) {
+            setPdfFocusedSheetId(s.id);
+          } else {
+            lessCadEngine.zoomToBox(s.bounds, 0.14);
+          }
           notifyStatus(`${s.code} · ${s.title}`);
         }}
         onZoomToSheet={(s) => {
           setActiveExerciseId(s.id);
-          lessCadEngine.zoomToBox(s.bounds, 0.04);
+          if (activePdfProject) {
+            setPdfFocusedSheetId(s.id);
+          } else {
+            lessCadEngine.zoomToBox(s.bounds, 0.04);
+          }
         }}
         onCalcar={(s) => {
           setActiveExerciseId(s.id);
-          openCalcoWithBounds(`${s.code} · ${s.title}`, s.bounds, s.id);
+          openCalcoForSheet(s);
         }}
         onExportPdf={(s) => {
           setPdfInitialScope('exercises');
@@ -2118,42 +2168,38 @@ export function LessCadWorkspace({ onFullscreenChange }: LessCadWorkspaceProps) 
         </Suspense>
       )}
 
-      {/* PDF Project Viewer (Embedded directly in LessCAD Workspace) */}
-      {activePdfFile && (
+      {/* PDF Project Viewer (Continuous 2D CAD Sheet Grid inside LessCAD Workspace) */}
+      {activePdfProject && !calcoScene && (
         <PdfProjectViewer
-          file={activePdfFile}
+          projectKey={activePdfProject.id}
+          file={activePdfProject.file}
+          url={activePdfProject.url}
           theme={theme}
-          onStatus={notifyStatus}
-          onSearchInDwg={(page) => {
-            const joined = page.embeddedTokens.join(' ');
-            const laminaMatch = joined.match(/LAMINA\s+(\d+)/i);
-            const target = laminaMatch
-              ? exercises.find(
-                  (e) =>
-                    e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LAMINA ${laminaMatch[1]}`) ||
-                    e.code.replace(/\s+/g, ' ').toUpperCase().includes(`LÁMINA ${laminaMatch[1]}`)
-                )
-              : undefined;
-            setActiveProjectId('dwg-main');
-            if (target) {
-              setActiveExerciseId(target.id);
-              lessCadEngine.zoomToBox(target.bounds, 0.14);
-              notifyStatus(`Saltaste a ${target.code} en el DWG`);
-            } else {
-              setExercisesOpen(true);
-            }
+          focusedSheetId={pdfFocusedSheetId}
+          zoomSignal={pdfZoomSignal}
+          onSheetsLoaded={(sheets, pages) => {
+            setPdfSheets(sheets);
+            setPdfPages(pages);
           }}
+          onSelectSheet={(sheet, _page, anchor) => {
+            setActiveExerciseId(sheet.id);
+            setContextSheet(sheet);
+            setContextAnchor(anchor);
+          }}
+          onOpenCalcoPage={(page) => {
+            setCalcoScene(buildPdfCalcoScene(page));
+            onFullscreenChange?.(true);
+          }}
+          onStatus={notifyStatus}
         />
       )}
 
-      {/* Modo Calco (Digital Light Table Fullscreen Overlay) */}
+      {/* Modo Calco (Digital Light Table Fullscreen Overlay — Unified for DWG & PDF) */}
       {calcoScene && (
         <CalcoModeWorkspace
           scene={calcoScene}
-          exercises={exercises}
-          onSelectExerciseInCalco={(ex) =>
-            openCalcoWithBounds(`${ex.code} · ${ex.title}`, ex.bounds, ex.id)
-          }
+          exercises={activeExercises}
+          onSelectExerciseInCalco={(ex) => openCalcoForSheet(ex)}
           onExit={() => {
             setCalcoScene(null);
             onFullscreenChange?.(false);

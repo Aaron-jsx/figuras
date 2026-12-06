@@ -119,7 +119,10 @@ const DUAL_FACE_PALETTE = [
 function detectSoftwareGl(): boolean {
   try {
     const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2');
+    const gl =
+      probe.getContext('webgl2') ||
+      probe.getContext('webgl') ||
+      (probe.getContext('experimental-webgl') as WebGLRenderingContext | null);
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
@@ -421,11 +424,12 @@ export const SolidWorkshopViewport = forwardRef<
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
+    const hasWebGL2 = Boolean(renderer.capabilities?.isWebGL2);
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+      isSoftwareGl || !hasWebGL2 ? 1 : Math.min(window.devicePixelRatio, 2),
     );
     renderer.setSize(width, height, false);
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = !isSoftwareGl && hasWebGL2;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';

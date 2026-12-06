@@ -357,7 +357,7 @@ export function LessCadLiteWorkspace({
     () => [
       {
         id: 'dwg-main',
-        name: 'OPERATIVIDAD DE LA DESCRIPTIVA - copia.dwg (Modo Lite)',
+        name: 'OPERATIVIDAD DE LA DESCRIPTIVA - copia.dwg',
         kind: 'dwg',
       },
       {

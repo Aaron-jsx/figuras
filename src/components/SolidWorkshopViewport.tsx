@@ -19,6 +19,7 @@ import {
   getVideoOverlayMetadata,
 } from '../geometry/platonicSolids';
 import { Vec3 } from '../geometry/tetraMath';
+import { PlatonicCanvas2DFallback } from './PlatonicCanvas2DFallback';
 import { createWorkshopMaterialSet } from '../scene/materials';
 import {
   ExportMaxSizeMb,
@@ -343,6 +344,14 @@ export const SolidWorkshopViewport = forwardRef<
 >(function SolidWorkshopViewport(props, ref) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [useCanvas2DFallback, setUseCanvas2DFallback] = useState<boolean>(() => {
+    try {
+      const c = document.createElement('canvas');
+      return !c.getContext('webgl2');
+    } catch {
+      return true;
+    }
+  });
 
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -399,6 +408,7 @@ export const SolidWorkshopViewport = forwardRef<
   }));
 
   useEffect(() => {
+    if (useCanvas2DFallback) return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -415,11 +425,16 @@ export const SolidWorkshopViewport = forwardRef<
         preserveDrawingBuffer: false,
       });
     } catch {
-      renderer = new THREE.WebGLRenderer({
-        antialias: false,
-        powerPreference: 'default',
-        preserveDrawingBuffer: false,
-      });
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          powerPreference: 'default',
+          preserveDrawingBuffer: false,
+        });
+      } catch {
+        setUseCanvas2DFallback(true);
+        return;
+      }
     }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2168,6 +2183,33 @@ export const SolidWorkshopViewport = forwardRef<
     props.teacherSyncProgress,
     props.showGhost,
   ]);
+
+  if (useCanvas2DFallback) {
+    return (
+      <div className="relative h-full w-full overflow-hidden bg-[#F1F4F8]">
+        <PlatonicCanvas2DFallback
+          solidId={props.solidId}
+          stickLengthCm={props.stickLengthCm}
+          progress={props.progress}
+          isPlaying={props.isPlaying}
+          manualMode={props.manualMode}
+          playbackSpeed={props.playbackSpeed}
+          explodeFactor={props.explodeFactor}
+          showFaceThreads={props.showFaceThreads}
+          showDualFaces={props.showDualFaces}
+          showInfiniteDual={props.showInfiniteDual}
+          showGhost={props.showGhost}
+          cameraPreset={props.cameraPreset}
+          cameraPresetSeq={props.cameraPresetSeq}
+          resetCameraSeq={props.resetCameraSeq}
+          fov={props.fov}
+          onProgressTick={props.onProgressTick}
+          onManualStepComplete={props.onManualStepComplete}
+          onUserCameraControl={props.onUserCameraControl}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#F1F4F8]">
